@@ -244,6 +244,10 @@
   const elDsgStatus = $('dsgStatus');
   const elKnob = $('knob');
   const elKnobPos = $('knobPos');
+  const elLogCapBtn = $('logCapBtn');
+  const elLogCopy = $('logCopy');
+  const elLogClear = $('logClear');
+  const elLogList = $('logList');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -923,7 +927,10 @@
       return;
     }
     if (m.type === 'cw') {
-      if (typeof m.ch === 'string' && m.ch.length) pushCwChar(m.ch);
+      if (typeof m.ch === 'string' && m.ch.length) {
+        pushCwChar(m.ch);
+        if (capturing && capCW) capBuf += m.ch;
+      }
       return;
     }
     if (m.type === 'audio') {
@@ -1483,6 +1490,187 @@
   elKnob.addEventListener('pointerup', knobRelease);
   elKnob.addEventListener('pointercancel', knobRelease);
 
+  // ---- call log ----
+
+  const LOG_SECS = 6;          // capture length
+  const MAX_LOG = 100;
+
+  let logEntries = [];
+  let capturing = false;
+  let capCW = false;           // this capture is gathering the CW decoder
+  let capBuf = '';             // text gathered during the capture
+  let capLeft = 0;
+  let capTimer = 0;
+  let capMeta = null;
+  let recog = null;
+  let recogStop = null;
+
+  function utcStamp(d) {
+    const t = new Date(d);
+    const p = (n) => String(n).padStart(2, '0');
+    return p(t.getUTCHours()) + ':' + p(t.getUTCMinutes()) + ':' + p(t.getUTCSeconds()) + 'Z';
+  }
+
+  function dateStamp(d) {
+    const t = new Date(d);
+    const p = (n) => String(n).padStart(2, '0');
+    return t.getUTCFullYear() + '-' + p(t.getUTCMonth() + 1) + '-' + p(t.getUTCDate());
+  }
+
+  function logLine(entry) {
+    return dateStamp(entry.t) + ' ' + utcStamp(entry.t) + ' ' + entry.band + ' ' +
+      formatMHz(entry.f) + ' ' + entry.mode + '  ' + entry.text;
+  }
+
+  function renderLog() {
+    elLogList.innerHTML = '';
+    if (!logEntries.length) {
+      const empty = document.createElement('div');
+      empty.className = 'log-empty';
+      empty.textContent = 'No entries yet — tap CAPTURE while a signal is in.';
+      elLogList.appendChild(empty);
+      return;
+    }
+    logEntries.forEach((entry) => {
+      const row = document.createElement('div');
+      row.className = 'log-row';
+      const meta = document.createElement('span');
+      meta.className = 'log-meta';
+      meta.textContent = utcStamp(entry.t) + ' · ' + entry.band + ' · ' +
+        formatMHz(entry.f) + ' MHz · ' + entry.mode;
+      const text = document.createElement('span');
+      text.className = 'log-text';
+      text.textContent = entry.text;
+      row.appendChild(meta);
+      row.appendChild(text);
+      elLogList.appendChild(row);
+    });
+  }
+
+  function addLogEntry(entry) {
+    logEntries.unshift(entry);
+    if (logEntries.length > MAX_LOG) logEntries.length = MAX_LOG;
+    renderLog();
+  }
+
+  function capUpdate() {
+    elLogCapBtn.textContent = '■ ' + Math.max(0, Math.ceil(capLeft / 1000)) + 's';
+    elLogCapBtn.classList.add('busy');
+  }
+
+  function finishCapture() {
+    if (!capturing) return;
+    capturing = false;
+    clearInterval(capTimer);
+    capTimer = 0;
+    if (recog && recogStop) {
+      try { recogStop(); } catch (e) { /* ignore */ }
+    }
+    // give the recognizer a moment to flush its final result
+    setTimeout(() => flushCapture(0), 400);
+  }
+
+  // Turn whatever was gathered into a log entry (or say nothing was heard)
+  function flushCapture(extra) {
+    const text = (capBuf + (extra || '')).replace(/\s+/g, ' ').trim();
+    const meta = capMeta;
+    const captured = capCW;
+    capBuf = '';
+    capMeta = null;
+    recog = null;
+    recogStop = null;
+    capCW = false;
+    elLogCapBtn.textContent = 'CAPTURE';
+    elLogCapBtn.classList.remove('busy');
+    if (!meta) return;
+    if (!text) {
+      addLogEntry({
+        t: Date.now(), f: meta.f, band: meta.band, mode: meta.mode,
+        text: captured && S.mode === 'CW' ? '(no CW decoded)' : '(nothing heard)',
+      });
+    } else {
+      addLogEntry({ t: Date.now(), f: meta.f, band: meta.band, mode: meta.mode, text });
+    }
+  }
+
+  // Speech: the browser's speech recognizer listens to the demodulated audio
+  // through a cloned audio stream, where the browser supports it.
+  async function startSpeechCapture() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    const r = new SR();
+    r.continuous = true;
+    r.interimResults = false;
+    r.lang = 'en-US';
+    r.onresult = (ev) => {
+      let s = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        if (ev.results[i].isFinal) s += ' ' + ev.results[i][0].transcript;
+      }
+      if (s.trim()) capBuf = (capBuf + ' ' + s.trim()).replace(/\s+/g, ' ').trim();
+    };
+    r.onerror = () => { /* no transcription available: capture still logs the spot */ };
+    recog = r;
+    recogStop = () => { try { r.stop(); } catch (e) { /* ignore */ } };
+    try { r.start(); } catch (e) {
+      recog = null;
+      recogStop = null;
+    }
+  }
+
+  async function startCapture() {
+    if (capturing) {
+      finishCapture();
+      return;
+    }
+    if (!S.powered) await powerOn();
+    capBuf = '';
+    capCW = false;
+    capMeta = { f: S.dial, band: BANDS[S.bandIdx].name, mode: S.mode };
+    capturing = true;
+    capLeft = LOG_SECS * 1000;
+    capUpdate();
+    if (S.mode === 'CW') capCW = true;      // the decoder's output is gathered
+    else await startSpeechCapture();
+    clearInterval(capTimer);
+    capTimer = setInterval(() => {
+      capLeft -= 250;
+      if (capLeft <= 0) finishCapture();
+      else capUpdate();
+    }, 250);
+  }
+
+  elLogCapBtn.addEventListener('click', () => { startCapture(); });
+
+  elLogCopy.addEventListener('click', async () => {
+    if (!logEntries.length) return;
+    const text = logEntries.map(logLine).join('\n');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      elLogCopy.textContent = 'COPIED';
+      setTimeout(() => { elLogCopy.textContent = 'COPY'; }, 1200);
+    } catch (e) {
+      elLogCopy.textContent = 'FAILED';
+      setTimeout(() => { elLogCopy.textContent = 'COPY'; }, 1200);
+    }
+  });
+
+  elLogClear.addEventListener('click', () => {
+    logEntries = [];
+    renderLog();
+  });
+
   // ---- scan ----
 
   const SCAN_STEP = 5000;        // Hz per step
@@ -2035,6 +2223,7 @@
   updateProcUI();
   updateScanUI();
   updateAlertUI();
+  renderLog();
 
   buildChips();
   syncBwSlider();

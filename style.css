@@ -474,6 +474,83 @@ header {
   text-align: right;
 }
 
+/* ---------- call log ---------- */
+
+.log-panel {
+  margin: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.log-title {
+  flex: 1 1 auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: var(--amber);
+}
+.log-btn {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+}
+.log-btn:active { border-color: var(--amber); color: var(--amber); }
+.log-btn.busy {
+  border-color: var(--red);
+  color: var(--red);
+}
+.log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 74px;
+  overflow-y: auto;
+}
+.log-empty {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+  padding: 2px 0;
+}
+.log-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  padding: 3px 5px;
+  border-left: 2px solid var(--amber);
+  background: var(--panel-2);
+  border-radius: 0 4px 4px 0;
+}
+.log-meta {
+  font-size: 9px;
+  color: var(--dim);
+  letter-spacing: 0.5px;
+}
+.log-text {
+  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- processing row ---------- */
 
 .proc-row {
