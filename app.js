@@ -377,6 +377,13 @@
   const elPlSeek = $('plSeek');
   const elPlTime = $('plTime');
   const elPlSpeed = $('plSpeed');
+  const elSetBtn = $('setBtn');
+  const elSetModal = $('setModal');
+  const elSetFsSm = $('setFsSm');
+  const elSetFsMd = $('setFsMd');
+  const elSetFsLg = $('setFsLg');
+  const elSetAwake = $('setAwake');
+  const elSetFlash = $('setFlash');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -428,6 +435,7 @@
       syncAll();
       elOverlay.classList.add('hidden');
       elPower.classList.add('on');
+      if (typeof applyWakeLock === 'function') applyWakeLock();
     } catch (err) {
       const p = elOverlay.querySelector('p');
       if (p) p.textContent = String(err.message || err);
@@ -442,6 +450,7 @@
     }
     elOverlay.classList.remove('hidden');
     elPower.classList.remove('on');
+    if (typeof applyWakeLock === 'function') applyWakeLock();
   }
 
   function syncAll() {
@@ -2159,11 +2168,22 @@
     elAlertText.textContent = 'Signal on ' + formatHz(f) + ' MHz · S' + alertThr;
     elAlertBanner.classList.remove('hidden');
 
-    elFreqBtn.classList.remove('flash');
-    void elFreqBtn.offsetWidth;
-    elFreqBtn.classList.add('flash');
-    clearTimeout(alertFlashTimer);
-    alertFlashTimer = setTimeout(() => elFreqBtn.classList.remove('flash'), 2800);
+    if (settings.flash) {
+      elFreqBtn.classList.remove('flash');
+      void elFreqBtn.offsetWidth;
+      elFreqBtn.classList.add('flash');
+      const meterBar = elMeterFill.parentElement;
+      if (meterBar) {
+        meterBar.classList.remove('flash');
+        void meterBar.offsetWidth;
+        meterBar.classList.add('flash');
+      }
+      clearTimeout(alertFlashTimer);
+      alertFlashTimer = setTimeout(() => {
+        elFreqBtn.classList.remove('flash');
+        if (meterBar) meterBar.classList.remove('flash');
+      }, 2800);
+    }
 
     try {
       if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
@@ -2809,6 +2829,81 @@
     needDraw = true;
   }
 
+  // ---- display options ----
+
+  const SET_KEY = 'displaySettings.v1';
+  const settings = { fs: 'm', awake: false, flash: true };   // fs: s | m | l
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(SET_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return;
+      if (o.fs === 's' || o.fs === 'm' || o.fs === 'l') settings.fs = o.fs;
+      if (typeof o.awake === 'boolean') settings.awake = o.awake;
+      if (typeof o.flash === 'boolean') settings.flash = o.flash;
+    } catch (e) { /* storage may be off */ }
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+  }
+
+  let wakeLock = null;
+
+  async function applyWakeLock() {
+    const want = settings.awake && S.powered;
+    if (!want || !('wakeLock' in navigator)) {
+      if (wakeLock && wakeLock.release) {
+        try { await wakeLock.release(); } catch (e) { /* ignore */ }
+      }
+      wakeLock = null;
+      return;
+    }
+    if (wakeLock) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } catch (e) {
+      wakeLock = null;
+    }
+  }
+
+  function updateSettingsUI() {
+    document.body.classList.remove('fs-s', 'fs-m', 'fs-l');
+    document.body.classList.add('fs-' + settings.fs);
+    elSetFsSm.classList.toggle('active', settings.fs === 's');
+    elSetFsMd.classList.toggle('active', settings.fs === 'm');
+    elSetFsLg.classList.toggle('active', settings.fs === 'l');
+    elSetAwake.textContent = settings.awake ? 'ON' : 'OFF';
+    elSetAwake.classList.toggle('active', settings.awake);
+    elSetFlash.textContent = settings.flash ? 'ON' : 'OFF';
+    elSetFlash.classList.toggle('active', settings.flash);
+  }
+
+  function setSettings() {
+    saveSettings();
+    updateSettingsUI();
+    applyWakeLock();
+  }
+
+  elSetBtn.addEventListener('click', () => {
+    updateSettingsUI();
+    elSetModal.classList.remove('hidden');
+  });
+  $('setClose').addEventListener('click', () => elSetModal.classList.add('hidden'));
+  elSetFsSm.addEventListener('click', () => { settings.fs = 's'; setSettings(); });
+  elSetFsMd.addEventListener('click', () => { settings.fs = 'm'; setSettings(); });
+  elSetFsLg.addEventListener('click', () => { settings.fs = 'l'; setSettings(); });
+  elSetAwake.addEventListener('click', () => { settings.awake = !settings.awake; setSettings(); });
+  elSetFlash.addEventListener('click', () => { settings.flash = !settings.flash; setSettings(); });
+
+  // re-acquire the wake lock when the page comes back
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && settings.awake) applyWakeLock();
+  });
+
   // ---- night-vision mode ----
 
   const NIGHT_KEY = 'nightMode';
@@ -3343,6 +3438,8 @@
   if (sched) schedTimer = setInterval(schedTick, 500);
   loadHotlist();
   refreshCwHighlight();
+  loadSettings();
+  updateSettingsUI();
 
   buildChips();
   syncBwSlider();

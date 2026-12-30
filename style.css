@@ -1015,6 +1015,36 @@ input[type="range"]::-moz-range-thumb {
   color: var(--dim);
 }
 
+/* ---------- display options ---------- */
+
+#setFsSm, #setFsMd, #setFsLg, #setAwake, #setFlash {
+  flex: 1 1 auto;
+  text-align: center;
+}
+
+/* text size scales: whole-interface scale on the root font size, and the
+   few fixed readout sizes get their own steps */
+body.fs-s { font-size: 89%; }
+body.fs-m { font-size: 100%; }
+body.fs-l { font-size: 116%; }
+
+body.fs-s #freqDigits { font-size: 26px; }
+body.fs-m #freqDigits { font-size: 30px; }
+body.fs-l #freqDigits { font-size: 34px; }
+
+body.fs-s .chip, body.fs-s .power { font-size: 11px; }
+body.fs-l .chip, body.fs-l .power { font-size: 13px; }
+body.fs-s .cw-text { font-size: 12px; }
+body.fs-l .cw-text { font-size: 15px; }
+body.fs-s #pan { height: 84px; }
+
+/* S-meter flash used when an alert fires (flash option off skips this) */
+@keyframes meterFlash {
+  0%, 100% { box-shadow: none; }
+  50% { box-shadow: 0 0 0 2px var(--amber); }
+}
+.smeter-bar.flash { animation: meterFlash 0.5s ease-in-out 5; }
+
 /* ---------- clip playback bar ---------- */
 
 .player {

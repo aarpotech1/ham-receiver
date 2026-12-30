@@ -21,6 +21,7 @@
       <button id="memBtn" class="power">MEM</button>
       <button id="galBtn" class="power">SNAPS</button>
       <button id="hotBtn" class="power">HOT</button>
+      <button id="setBtn" class="power">SET</button>
       <button id="shareBtn" class="power">SHARE</button>
       <button id="nightBtn" class="power">NIGHT</button>
       <button id="sourceBtn" class="power">SIM</button>
@@ -157,6 +158,31 @@
     <div class="modal-actions">
       <button id="entryCancel">Cancel</button>
       <button id="entryOk" class="primary">Tune</button>
+    </div>
+  </div>
+</div>
+
+<div id="setModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Display options</div>
+    <div class="dsg-row">
+      <span class="dsg-label">Text size</span>
+      <button id="setFsSm" class="chip">S</button>
+      <button id="setFsMd" class="chip">M</button>
+      <button id="setFsLg" class="chip">L</button>
+    </div>
+    <div class="dsg-row">
+      <span class="dsg-label">Keep awake</span>
+      <button id="setAwake" class="chip">OFF</button>
+    </div>
+    <div class="modal-hint">Holds the screen on while the receiver is powered.</div>
+    <div class="dsg-row">
+      <span class="dsg-label">Alert flash</span>
+      <button id="setFlash" class="chip">ON</button>
+    </div>
+    <div class="modal-hint">Flashes the frequency readout and S-meter when a signal alert fires.</div>
+    <div class="modal-actions">
+      <button id="setClose">Done</button>
     </div>
   </div>
 </div>
