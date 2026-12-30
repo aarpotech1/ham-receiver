@@ -1163,6 +1163,12 @@
     return slot ? formatMHz(slot.f) + ' ' + slot.mode : 'B — empty';
   }
 
+  // the frequency the viewer is NOT tuned to (the one the peek watches)
+  function dwOtherFreq() {
+    if (dwActive === 'A') return dwSlotB ? dwSlotB.f : null;
+    return (dwSlotA_cache || dwCurrentSlot()).f;
+  }
+
   function updateDWUI() {
     const on = !!dwSlotB;
     elDwPanel.classList.toggle('hidden', !on);
@@ -1172,8 +1178,8 @@
     elDwB.textContent = 'B ' + dwLabel(dwSlotB);
     elDwA.classList.toggle('active', dwActive === 'A');
     elDwB.classList.toggle('active', dwActive === 'B');
-    const other = dwActive === 'A' ? dwSlotB : (dwSlotA_cache || dwCurrentSlot());
-    elDwMeta.textContent = 'peak on ' + formatMHz(other.f);
+    const otherF = dwOtherFreq();
+    elDwMeta.textContent = 'peak on ' + formatMHz(otherF);
   }
 
   function dwPushProbe() {
@@ -1181,8 +1187,9 @@
       post({ type: 'dw', on: false });
       return;
     }
-    const other = dwActive === 'A' ? dwSlotB : (dwSlotA_cache || dwCurrentSlot());
-    post({ type: 'dw', on: true, f: other.f });
+    const otherF = dwOtherFreq();
+    dwLastProbeF = otherF;
+    post({ type: 'dw', on: true, f: otherF });
   }
 
   // store the currently tuned station as the second slot
@@ -1235,9 +1242,15 @@
 
   // while dual watch is on, keep the probe pointed at the other slot and
   // refresh the strip's labels whenever the dial is tuned by hand
+  let dwLastProbeF = -1;
+
   function dwTouched() {
     if (!dwSlotB) return;
-    dwPushProbe();
+    const otherF = dwOtherFreq();
+    if (otherF !== dwLastProbeF) {
+      dwLastProbeF = otherF;
+      dwPushProbe();
+    }
     updateDWUI();
   }
 
@@ -1375,7 +1388,7 @@
       return;
     }
     if (m.type === 'dws') {
-      dwShowStrength(m.s);
+      if (dwSlotB) dwShowStrength(m.s);
       return;
     }
     if (m.type === 'probe') {
