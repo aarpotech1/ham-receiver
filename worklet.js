@@ -147,6 +147,17 @@ const MORSE = {
   5: '.....', 6: '-....', 7: '--...', 8: '---..', 9: '----.', '/': '-..-.',
 };
 
+// symbol string -> character, for the CW decoder
+const CW_DECODE = {};
+(function () {
+  const keys = Object.keys(MORSE);
+  for (let i = 0; i < keys.length; i++) CW_DECODE[MORSE[keys[i]]] = keys[i];
+})();
+
+// CW decoder tuning
+const CW_PEAK_MIN = 0.05;
+const CW_DEFAULT_DIT = 0.06;   // seconds (20 wpm)
+
 function cwSegments(call, wpm, Fs) {
   const unit = Math.max(8, Math.round(Fs * 1.2 / wpm));
   const text = String(call).toUpperCase();
@@ -165,8 +176,7 @@ function cwSegments(call, wpm, Fs) {
   return segs.length ? segs : [{ on: false, n: unit * 4 }];
 }
 
-function hashStr(s) {
-  let h = 0;
+function hashStr(s) {  let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return Math.abs(h);
 }
@@ -231,6 +241,16 @@ class RadioProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < NR_N; i++) {
       this.nrWin[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (NR_N - 1));
     }
+
+    // CW decoder
+    this.cwEnv = 0;
+    this.cwPeak = 0;
+    this.cwFloor = 0.02;
+    this.cwOn = false;
+    this.cwDur = 0;
+    this.cwSym = '';
+    this.cwLast = '';
+    this.cwDit = CW_DEFAULT_DIT * this.Fs4;
 
     // audio spectrum for the notch display
     this.asBuf = new Float32Array(NR_N);
@@ -373,6 +393,9 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.nchX1 = 0; this.nchX2 = 0; this.nchY1 = 0; this.nchY2 = 0;
     this.asPos = 0;
     this.asBuf.fill(0);
+    this.cwEnv = 0; this.cwPeak = 0; this.cwOn = false;
+    this.cwFloor = 0.02;
+    this.cwDur = 0; this.cwSym = '';
     this.resetNr();
   }
 
@@ -492,6 +515,75 @@ class RadioProcessor extends AudioWorkletProcessor {
       out[i] = 20 * Math.log10(mag + 1e-7);
     }
     this.port.postMessage({ type: 'audio', spec: out }, [out.buffer]);
+  }
+
+  // ------------------------------------------------------------ CW decoder
+
+  emitCw(ch) {
+    if (ch === ' ' && this.cwLast === ' ') return;
+    this.cwLast = ch;
+    this.port.postMessage({ type: 'cw', ch });
+  }
+
+  cwOnDone(dur) {
+    let dit = this.cwDit;
+    if (dur < dit * 0.3) return;
+    if (dur < dit * 2) {
+      this.cwSym += '.';
+      dit = dit * 0.85 + dur * 0.15;
+    } else {
+      this.cwSym += '-';
+      dit = dit * 0.85 + (dur / 3) * 0.15;
+    }
+    const lo = 0.02 * this.Fs4;
+    const hi = 0.2 * this.Fs4;
+    if (dit < lo) dit = lo; else if (dit > hi) dit = hi;
+    this.cwDit = dit;
+    if (this.cwSym.length > 8) this.cwSym = this.cwSym.slice(-8);
+  }
+
+  cwOffDone(dur) {
+    const dit = this.cwDit;
+    if (this.cwSym.length) {
+      if (dur > dit * 2) {
+        const sym = this.cwSym;
+        this.cwSym = '';
+        const ch = CW_DECODE[sym];
+        if (ch) this.emitCw(ch);
+        if (dur > dit * 5.5) this.emitCw(' ');
+      }
+    } else if (dur > dit * 5.5) {
+      this.emitCw(' ');
+    }
+  }
+
+  // Envelope follower + hysteresis keying detector, run at the audio rate.
+  feedCw(x) {
+    const e = x < 0 ? -x : x;
+    this.cwEnv += (e - this.cwEnv) * 0.02;
+    const env = this.cwEnv;
+    if (env > this.cwPeak) this.cwPeak += (env - this.cwPeak) * 0.08;
+    else this.cwPeak *= 0.9998;
+
+    const peak = this.cwPeak;
+    // slow envelope floor, so steady noise alone does not key the decoder
+    if (env < this.cwFloor) this.cwFloor += (env - this.cwFloor) * 0.05;
+    else this.cwFloor += (env - this.cwFloor) * 0.0002;
+    const floor = this.cwFloor;
+
+    const live = peak > CW_PEAK_MIN && peak > floor * 2;
+    const keyed = live && (this.cwOn ? env > peak * 0.32 : env > peak * 0.55);
+    if (keyed !== this.cwOn) {
+      const dur = this.cwDur;
+      if (dur > 0) {
+        if (this.cwOn) this.cwOnDone(dur);
+        else this.cwOffDone(dur);
+      }
+      this.cwOn = keyed;
+      this.cwDur = 1;
+    } else if (this.cwDur < 1000000) {
+      this.cwDur++;
+    }
   }
 
   setLive(on, k) {
@@ -947,6 +1039,7 @@ class RadioProcessor extends AudioWorkletProcessor {
       gate += (want - gate) * 0.08;
 
       let s = (agcOn ? a * gain : a * 4) * gate;
+      this.feedCw(s);
       if (this.nchOn) s = this.notch(s);
       if (this.nrOn) s = this.nr(s);
       this.pushAudio(s);

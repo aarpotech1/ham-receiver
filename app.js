@@ -155,6 +155,7 @@
   const elNrBtn = $('nrBtn');
   const elNchBtn = $('nchBtn');
   const elNchInfo = $('nchInfo');
+  const elCwText = $('cwText');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -698,7 +699,21 @@
   let liveOffsetReady = false;
   const specSortBuf = new Float32Array(1024);
 
+  let cwText = '';
+
+  function pushCwChar(ch) {
+    cwText += ch;
+    if (cwText.length > 48) cwText = cwText.slice(-48);
+    // drop leading spaces that scrolled off a word boundary
+    const s = cwText.replace(/^ +/, '');
+    elCwText.textContent = s || '—';
+  }
+
   function onFrame(m) {
+    if (m.type === 'cw') {
+      if (typeof m.ch === 'string' && m.ch.length) pushCwChar(m.ch);
+      return;
+    }
     if (m.type === 'audio') {
       latestAudio = m.spec;
       needDraw = true;
