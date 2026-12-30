@@ -136,6 +136,7 @@
       <span id="scanThrVal">S8</span>
     </label>
     <button id="dwBtn" class="chip">DUAL</button>
+    <button id="sweepBtn" class="chip">SWEEP</button>
   </section>
 
   <section id="scanLog" class="scan-log hidden">
@@ -145,6 +146,16 @@
       <button id="scanLogClear" class="log-btn">CLEAR</button>
     </div>
     <div id="scanLogList" class="scan-log-list"></div>
+  </section>
+
+  <section id="sweepPanel" class="sweep-panel hidden">
+    <div class="scan-log-head">
+      <span class="log-title">BAND SWEEP</span>
+      <span id="sweepInfo" class="scan-log-count"></span>
+      <button id="sweepClear" class="log-btn">CLOSE</button>
+    </div>
+    <canvas id="sweepChart" class="sweep-chart" height="64" aria-label="Band sweep chart"></canvas>
+    <div class="modal-hint">Tap a peak to tune there.</div>
   </section>
 
   <section class="alert-row">

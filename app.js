@@ -392,6 +392,11 @@
   const elScanLogList = $('scanLogList');
   const elScanLogCount = $('scanLogCount');
   const elScanLogClear = $('scanLogClear');
+  const elSweepPanel = $('sweepPanel');
+  const elSweepChart = $('sweepChart');
+  const elSweepInfo = $('sweepInfo');
+  const elSweepBtn = $('sweepBtn');
+  const elSweepClear = $('sweepClear');
   const elScanDir = $('scanDir');
   const elScanThr = $('scanThr');
   const elScanThrVal = $('scanThrVal');
@@ -1371,6 +1376,10 @@
     }
     if (m.type === 'dws') {
       dwShowStrength(m.s);
+      return;
+    }
+    if (m.type === 'probe') {
+      sweepProbeResult(m.id, m.s);
       return;
     }
     if (m.type !== 'frame') return;
@@ -2479,6 +2488,147 @@
   elScanLogClear.addEventListener('click', () => {
     scanLog = [];
     renderScanLog();
+  });
+
+  // ---- band sweep chart ----
+  //
+  // Steps the selected band in the scanner's step, measures the strength at
+  // each step with the worklet probe (without moving the dial), and draws the
+  // result as a bar chart. Tap a bar to tune there.
+
+  let sweepData = [];       // { f, s }
+  let sweeping = false;
+  let sweepBandIdx = -1;
+  let sweepPending = null;
+  let sweepTimer = 0;
+
+  function sweepChartCtx() {
+    const c = elSweepChart.getContext('2d');
+    return c;
+  }
+
+  function drawSweep() {
+    const w = elSweepChart.clientWidth || 300;
+    const h = 64;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (elSweepChart.width !== Math.round(w * dpr) || elSweepChart.height !== Math.round(h * dpr)) {
+      elSweepChart.width = Math.round(w * dpr);
+      elSweepChart.height = Math.round(h * dpr);
+    }
+    const c = sweepChartCtx();
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    c.fillStyle = '#04070b';
+    c.fillRect(0, 0, w, h);
+    if (!sweepData.length) return;
+    const n = sweepData.length;
+    const bw = w / n;
+    let max = 1;
+    for (let i = 0; i < n; i++) if (sweepData[i].s > max) max = sweepData[i].s;
+    for (let i = 0; i < n; i++) {
+      const v = Math.max(0, Math.min(1, sweepData[i].s / Math.max(9, max)));
+      const bh = Math.max(1, v * (h - 4));
+      // green at the bottom, amber for the stronger bars
+      c.fillStyle = sweepData[i].s >= 7 ? '#ffb454' : '#4fd07a';
+      c.fillRect(i * bw + 0.5, h - bh, Math.max(1, bw - 1), bh);
+    }
+  }
+
+  function sweepStart() {
+    if (sweeping) { sweepStop(false); return; }
+    if (!S.powered) { powerOn().then(() => sweepStart()); return; }
+    const b = BANDS[S.bandIdx];
+    const step = Math.max(1000, Math.round((b.hi - b.lo) / 96));
+    sweepBandIdx = S.bandIdx;
+    sweepData = [];
+    for (let f = b.lo; f < b.hi; f += step) sweepData.push({ f, s: 0 });
+    sweeping = true;
+    sweepIdx = 0;
+    elSweepPanel.classList.remove('hidden');
+    elSweepBtn.classList.add('on');
+    elSweepInfo.textContent = 'sweeping…';
+    drawSweep();
+    sweepStep();
+  }
+
+  // ask the worklet for the next step's strength
+  function sweepStep() {
+    if (!sweeping) return;
+    if (sweepIdx >= sweepData.length) { sweepStop(true); return; }
+    const d = sweepData[sweepIdx];
+    sweepPending = { id: (sweepIdx + 1) + Math.random() * 1e6, f: d.f, i: sweepIdx };
+    post({ type: 'probe', f: d.f, id: sweepPending.id });
+    clearTimeout(sweepTimer);
+    sweepTimer = setTimeout(() => {
+      // the probe did not answer in time: skip this step
+      if (sweeping && sweepPending && sweepPending.i === sweepIdx) {
+        sweepPending = null;
+        sweepIdx++;
+        drawSweep();
+        sweepStep();
+      }
+    }, 60);
+  }
+
+  function sweepProbeResult(id, s) {
+    if (!sweeping || !sweepPending) return;
+    if (sweepPending.i !== sweepIdx) return;       // a stale answer
+    sweepData[sweepIdx].s = s;
+    sweepPending = null;
+    clearTimeout(sweepTimer);
+    sweepIdx++;
+    drawSweep();
+    if (sweeping) sweepStep();
+  }
+
+  let sweepIdx = 0;
+
+  function sweepStop(done) {
+    sweeping = false;
+    sweepPending = null;
+    clearTimeout(sweepTimer);
+    sweepTimer = 0;
+    elSweepBtn.classList.remove('on');
+    if (done) {
+      let best = 0;
+      for (let i = 0; i < sweepData.length; i++) if (sweepData[i].s > (sweepData[best] ? sweepData[best].s : 0)) best = i;
+      const b = BANDS[sweepBandIdx] || BANDS[S.bandIdx];
+      elSweepInfo.textContent = b.name + ' · peak ' + sweepData[best].s.toFixed(0) + ' at ' + formatMHz(sweepData[best].f);
+    } else {
+      elSweepInfo.textContent = 'stopped';
+    }
+    drawSweep();
+  }
+
+  elSweepBtn.addEventListener('click', sweepStart);
+  elSweepClear.addEventListener('click', () => {
+    if (sweeping) sweepStop(false);
+    elSweepPanel.classList.add('hidden');
+  });
+  elSweepChart.addEventListener('pointerdown', (e) => {
+    if (!sweepData.length) return;
+    const r = elSweepChart.getBoundingClientRect();
+    const x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+    const i = Math.max(0, Math.min(sweepData.length - 1, Math.floor((x / r.width) * sweepData.length)));
+    const f = sweepData[i].f;
+    const idx = BANDS.findIndex((b) => f >= b.lo && f <= b.hi);
+    if (idx >= 0) {
+      S.bandIdx = idx;
+      S.fc = f;
+      S.dial = f;
+      const b = BANDS[idx];
+      S.mode = b.forceMode || S.mode;
+      S.bw = clampBw(S.mode, S.bw);
+      syncAll();
+      tuneDongle();
+      refreshChips();
+      syncBwSlider();
+      renderReadout();
+      drawKnob();
+      needDraw = true;
+    } else {
+      setDial(f);
+    }
   });
 
   function updateScanUI() {

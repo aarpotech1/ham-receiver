@@ -242,6 +242,16 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.dwPh = 0;
     this.dwRms = 0;
     this.dwTaps = 1;
+    // one-shot probe (band sweep)
+    this.probeOn = false;
+    this.probeF = 0;
+    this.probeC = 1;
+    this.probeS = 0;
+    this.probeRms = 0;
+    this.probePow = 0;
+    this.probeCount = 0;
+    this.probeNeed = 8;
+    this.probeId = 0;
     // crystal frequency error of the simulated source, parts per million
     this.crystalPpm = 0;
     this.loShift = 0;
@@ -427,6 +437,20 @@ class RadioProcessor extends AudioWorkletProcessor {
         this.dwPow = 0;
         this.dwCount = 0;
         this.dwRms = 0;
+        break;
+      }
+      case 'probe': {
+        // start one strength measurement at a frequency
+        this.probeOn = true;
+        this.probeF = m.f;
+        this.probeId = m.id || 0;
+        const off = this.probeF - (this.fc + (this.live ? 0 : this.loShift));
+        const ph = 2 * Math.PI * off * 0.013;   // arbitrary start phase
+        this.probeC = Math.cos(ph);
+        this.probeS = Math.sin(ph);
+        this.probeRms = 0;
+        this.probePow = 0;
+        this.probeCount = 0;
         break;
       }
       default:
@@ -1065,6 +1089,41 @@ class RadioProcessor extends AudioWorkletProcessor {
           : 9 + (db + 16.5) / 6;
         if (s < 0) s = 0; else if (s > 60) s = 60;
         this.port.postMessage({ type: 'dws', s });
+      }
+    }
+
+    // ---- one-shot strength probe for the band-sweep chart ----
+    // NCO at the requested frequency, single-pole power average, reported
+    // once after the probe fades out.
+    if (this.probeOn) {
+      const off = this.probeF - (this.fc + (this.live ? 0 : this.loShift));
+      const inc = 2 * Math.PI * off / this.Fs;
+      const cm2 = Math.cos(inc), sm2 = Math.sin(inc);
+      let pc = this.probeC, ps = this.probeS;
+      let rms = this.probeRms;
+      const a = 0.02;
+      for (let i = 0; i < n; i++) {
+        const xi = this.bI[i], xq = this.bQ[i];
+        const yi = xi * pc - xq * ps;
+        const yq = xi * ps + xq * pc;
+        rms += ((yi * yi + yq * yq) - rms) * a;
+        const nc = pc * cm2 - ps * sm2;
+        ps = pc * sm2 + ps * cm2;
+        pc = nc;
+      }
+      this.probeC = pc; this.probeS = ps;
+      this.probeRms = rms;
+      this.probePow += rms;
+      this.probeCount++;
+      if (this.probeCount >= this.probeNeed) {
+        const p = this.probePow / this.probeCount;
+        const db = 10 * Math.log10(p + 1e-12);
+        let s = this.live
+          ? 9 + (db - (10 * Math.log10(this.livePn + 1e-15) + 36 + 16.5)) / 6
+          : 9 + (db + 16.5) / 6;
+        if (s < 0) s = 0; else if (s > 60) s = 60;
+        this.probeOn = false;
+        this.port.postMessage({ type: 'probe', id: this.probeId, s });
       }
     }
 
