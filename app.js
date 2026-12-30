@@ -256,6 +256,9 @@
   const elLogCopy = $('logCopy');
   const elLogClear = $('logClear');
   const elLogList = $('logList');
+  const elShareBtn = $('shareBtn');
+  const elShareModal = $('shareModal');
+  const elShareText = $('shareText');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -2287,9 +2290,78 @@
     elEntry.classList.add('hidden');
     elEntryInput.blur();
   }
+  // "HRO 7185000 LSB 2400" — frequency in Hz, mode, filter width. Compact
+  // enough to read out or drop into a QR code.
+  function shareCode() {
+    return 'HRO ' + S.dial + ' ' + S.mode + ' ' + S.bw;
+  }
+
+  function parseShareCode(raw) {
+    const m = /^HRO\s+(\d{4,9})\s+([A-Za-z]{2,3})\s+(\d{2,5})$/i.exec(raw);
+    if (!m) return null;
+    const f = parseInt(m[1], 10);
+    const mode = m[2].toUpperCase();
+    const bw = parseInt(m[3], 10);
+    if (!isFinite(f) || f <= 0) return null;
+    if (MODES.indexOf(mode) < 0) return null;
+    return { f, mode, bw: clampBw(mode, bw) };
+  }
+
+  // Move the receiver to an f/mode/bw and keep everything in step.
+  function tuneTo(f, mode, bw) {
+    const idx = BANDS.findIndex((b) => f >= b.lo && f <= b.hi);
+    if (idx >= 0) S.bandIdx = idx;
+    S.mode = mode;
+    S.bw = clampBw(mode, bw);
+    S.dial = Math.round(f);
+    S.fc = Math.round(f);
+    syncAll();
+    tuneDongle();
+    refreshChips();
+    syncBwSlider();
+    renderReadout();
+    drawKnob();
+    needDraw = true;
+  }
+
+  elShareBtn.addEventListener('click', () => {
+    elShareText.textContent = shareCode();
+    elShareModal.classList.remove('hidden');
+  });
+  $('shareClose').addEventListener('click', () => elShareModal.classList.add('hidden'));
+  $('shareCopy').addEventListener('click', async () => {
+    const text = elShareText.textContent;
+    const btn = $('shareCopy');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      btn.textContent = 'COPIED';
+    } catch (e) {
+      btn.textContent = 'FAILED';
+    }
+    setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+  });
+
   function submitEntry() {
     const raw = elEntryInput.value.trim().replace(/,/g, '.');
     if (!raw) { closeEntry(); return; }
+    // a shared tuning code pasted straight in
+    const code = parseShareCode(raw);
+    if (code) {
+      closeEntry();
+      tuneTo(code.f, code.mode, code.bw);
+      return;
+    }
     const hasDot = raw.indexOf('.') >= 0;
     const num = parseFloat(raw);
     if (!isFinite(num) || num <= 0) { closeEntry(); return; }
@@ -2307,6 +2379,7 @@
       tuneDongle();
       refreshChips();
       renderReadout();
+      drawKnob();
       needDraw = true;
     } else {
       setDial(hz);
