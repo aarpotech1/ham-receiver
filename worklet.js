@@ -158,6 +158,8 @@ const CW_DECODE = {};
 const CW_PEAK_MIN = 0.05;
 const CW_DEFAULT_DIT = 0.06;   // seconds (20 wpm)
 
+const REC_CHUNK = 4096;        // samples per posted recording chunk
+
 function cwSegments(call, wpm, Fs) {
   const unit = Math.max(8, Math.round(Fs * 1.2 / wpm));
   const text = String(call).toUpperCase();
@@ -241,6 +243,11 @@ class RadioProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < NR_N; i++) {
       this.nrWin[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (NR_N - 1));
     }
+
+    // recording (demodulated output audio)
+    this.recOn = false;
+    this.recPos = 0;
+    this.recBuf = new Float32Array(REC_CHUNK);
 
     // CW decoder
     this.cwEnv = 0;
@@ -375,6 +382,15 @@ class RadioProcessor extends AudioWorkletProcessor {
         this.nchF = m.f;
         this.updateNotch();
         break;
+      case 'rec':
+        this.recOn = !!m.on;
+        if (this.recOn) {
+          this.recPos = 0;
+        } else {
+          this.flushRec();
+          this.port.postMessage({ type: 'recEnd' });
+        }
+        break;
       default:
         break;
     }
@@ -396,6 +412,7 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.cwEnv = 0; this.cwPeak = 0; this.cwOn = false;
     this.cwFloor = 0.02;
     this.cwDur = 0; this.cwSym = '';
+    this.recPos = 0;
     this.resetNr();
   }
 
@@ -515,6 +532,15 @@ class RadioProcessor extends AudioWorkletProcessor {
       out[i] = 20 * Math.log10(mag + 1e-7);
     }
     this.port.postMessage({ type: 'audio', spec: out }, [out.buffer]);
+  }
+
+  // ------------------------------------------------------------ recording
+
+  flushRec() {
+    if (this.recPos <= 0) return;
+    const chunk = this.recBuf.slice(0, this.recPos);
+    this.recPos = 0;
+    this.port.postMessage({ type: 'rec', buf: chunk }, [chunk.buffer]);
   }
 
   // ------------------------------------------------------------ CW decoder
@@ -1074,6 +1100,13 @@ class RadioProcessor extends AudioWorkletProcessor {
       prev = cur;
     }
     while (o < n) out[o++] = 0;
+
+    if (this.recOn) {
+      for (let i = 0; i < n; i++) {
+        this.recBuf[this.recPos++] = out[i];
+        if (this.recPos >= REC_CHUNK) this.flushRec();
+      }
+    }
 
     this.lastAudio = prev;
     this.bqX1 = x1; this.bqX2 = x2; this.bqY1 = y1; this.bqY2 = y2;

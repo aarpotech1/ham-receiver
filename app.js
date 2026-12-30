@@ -156,6 +156,10 @@
   const elNchBtn = $('nchBtn');
   const elNchInfo = $('nchInfo');
   const elCwText = $('cwText');
+  const elRecBtn = $('recBtn');
+  const elClipsBtn = $('clipsBtn');
+  const elClipList = $('clipList');
+  const elClipsModal = $('clipsModal');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -710,6 +714,17 @@
   }
 
   function onFrame(m) {
+    if (m.type === 'rec') {
+      if (recCapture) {
+        recChunks.push(m.buf);
+        recSamples += m.buf.length;
+      }
+      return;
+    }
+    if (m.type === 'recEnd') {
+      finishRecording();
+      return;
+    }
     if (m.type === 'cw') {
       if (typeof m.ch === 'string' && m.ch.length) pushCwChar(m.ch);
       return;
@@ -1091,6 +1106,242 @@
   elAudio.addEventListener('pointermove', (e) => { if (audioDrag) audioPick(e); });
   elAudio.addEventListener('pointerup', () => { audioDrag = false; });
   elAudio.addEventListener('pointercancel', () => { audioDrag = false; });
+
+  // ---- recording ----
+
+  const MAX_CLIP_SEC = 120;
+  const MAX_CLIPS = 8;
+
+  let clips = [];
+  let recChunks = [];
+  let recSamples = 0;
+  let recCapture = false;
+  let recording = false;
+  let recStart = 0;
+  let recMeta = null;
+  let recTimer = 0;
+  let player = null;
+  let playingIdx = -1;
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function updateRecUI() {
+    if (!recording) {
+      elRecBtn.textContent = 'REC';
+      elRecBtn.classList.remove('rec');
+      return;
+    }
+    const el = (Date.now() - recStart) / 1000;
+    elRecBtn.textContent = '■ ' + fmtTime(el);
+    elRecBtn.classList.add('rec');
+    if (el >= MAX_CLIP_SEC) stopRecording();
+  }
+
+  async function startRecording() {
+    if (recording) return;
+    if (!S.powered) await powerOn();
+    recChunks = [];
+    recSamples = 0;
+    recCapture = true;
+    recStart = Date.now();
+    recMeta = { f: S.dial, band: BANDS[S.bandIdx].name, mode: S.mode };
+    recording = true;
+    post({ type: 'rec', on: true });
+    updateRecUI();
+    clearInterval(recTimer);
+    recTimer = setInterval(updateRecUI, 250);
+  }
+
+  function stopRecording() {
+    if (!recording) return;
+    recording = false;
+    if (recTimer) {
+      clearInterval(recTimer);
+      recTimer = 0;
+    }
+    post({ type: 'rec', on: false });
+    updateRecUI();
+  }
+
+  // 16-bit mono WAV from the captured float chunks
+  function encodeWav(chunks, total, sampleRate) {
+    const buffer = new ArrayBuffer(44 + total * 2);
+    const view = new DataView(buffer);
+    const tag = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+    tag(0, 'RIFF');
+    view.setUint32(4, 36 + total * 2, true);
+    tag(8, 'WAVE');
+    tag(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    tag(36, 'data');
+    view.setUint32(40, total * 2, true);
+    let o = 44;
+    for (let c = 0; c < chunks.length; c++) {
+      const ch = chunks[c];
+      for (let i = 0; i < ch.length; i++) {
+        let s = ch[i];
+        if (s > 1) s = 1; else if (s < -1) s = -1;
+        view.setInt16(o, s < 0 ? Math.round(s * 32768) : Math.round(s * 32767), true);
+        o += 2;
+      }
+    }
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  function finishRecording() {
+    recCapture = false;
+    const sr = ctx ? ctx.sampleRate : 48000;
+    if (recSamples < 2000) {
+      recChunks = [];
+      recSamples = 0;
+      return;
+    }
+    const blob = encodeWav(recChunks, recSamples, sr);
+    const meta = recMeta || { f: S.dial, band: BANDS[S.bandIdx].name, mode: S.mode };
+    if (playingIdx >= 0) stopPlayback();
+    clips.unshift({
+      url: URL.createObjectURL(blob),
+      f: meta.f,
+      band: meta.band,
+      mode: meta.mode,
+      dur: recSamples / sr,
+      when: Date.now(),
+    });
+    while (clips.length > MAX_CLIPS) {
+      const old = clips.pop();
+      URL.revokeObjectURL(old.url);
+    }
+    recChunks = [];
+    recSamples = 0;
+    recMeta = null;
+    renderClips();
+  }
+
+  function renderClips() {
+    elClipList.innerHTML = '';
+    if (!clips.length) {
+      const empty = document.createElement('div');
+      empty.className = 'mem-empty';
+      empty.textContent = 'No recordings yet — tap REC in the control bar to capture what you are hearing.';
+      elClipList.appendChild(empty);
+      return;
+    }
+    clips.forEach((c, i) => {
+      const row = document.createElement('div');
+      row.className = 'clip-row';
+
+      const go = document.createElement('button');
+      go.className = 'clip-go' + (i === playingIdx ? ' playing' : '');
+      const nm = document.createElement('span');
+      nm.className = 'clip-name';
+      nm.textContent = c.band + ' · ' + formatMHz(c.f) + ' MHz ' + c.mode;
+      const sub = document.createElement('span');
+      sub.className = 'clip-sub';
+      const t = new Date(c.when);
+      const clock = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+      sub.textContent = fmtTime(c.dur) + ' · ' + clock + (i === playingIdx ? ' · playing' : ' · tap to play');
+      go.appendChild(nm);
+      go.appendChild(sub);
+      go.addEventListener('click', () => playClip(i));
+
+      const dl = document.createElement('button');
+      dl.className = 'clip-btn';
+      dl.textContent = '⬇';
+      dl.setAttribute('aria-label', 'Download recording');
+      dl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        downloadClip(i);
+      });
+
+      const del = document.createElement('button');
+      del.className = 'clip-btn';
+      del.textContent = '✕';
+      del.setAttribute('aria-label', 'Delete recording');
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (playingIdx === i) stopPlayback();
+        const removed = clips.splice(i, 1)[0];
+        if (removed) URL.revokeObjectURL(removed.url);
+        if (playingIdx > i) playingIdx--;
+        renderClips();
+      });
+
+      row.appendChild(go);
+      row.appendChild(dl);
+      row.appendChild(del);
+      elClipList.appendChild(row);
+    });
+  }
+
+  function playClip(i) {
+    if (playingIdx === i) {
+      stopPlayback();
+      return;
+    }
+    stopPlayback();
+    const clip = clips[i];
+    if (!clip) return;
+    const audio = new Audio(clip.url);
+    player = audio;
+    playingIdx = i;
+    audio.onended = () => {
+      if (player === audio) {
+        player = null;
+        playingIdx = -1;
+      }
+      renderClips();
+    };
+    audio.play().catch(() => {
+      if (player === audio) {
+        player = null;
+        playingIdx = -1;
+      }
+      renderClips();
+    });
+    renderClips();
+  }
+
+  function stopPlayback() {
+    if (player) {
+      try { player.pause(); } catch (e) { /* ignore */ }
+      player.onended = null;
+      player = null;
+    }
+    playingIdx = -1;
+    renderClips();
+  }
+
+  function downloadClip(i) {
+    const clip = clips[i];
+    if (!clip) return;
+    const a = document.createElement('a');
+    a.href = clip.url;
+    a.download = clip.band + '_' + clip.f + 'Hz_' + clip.mode + '.wav';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  elRecBtn.addEventListener('click', () => {
+    if (recording) stopRecording();
+    else startRecording();
+  });
+  elClipsBtn.addEventListener('click', () => {
+    renderClips();
+    elClipsModal.classList.remove('hidden');
+  });
+  $('clipsClose').addEventListener('click', () => elClipsModal.classList.add('hidden'));
 
   // ---- memories ----
 

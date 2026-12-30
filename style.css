@@ -335,6 +335,59 @@ header {
   border-color: var(--cyan);
   font-weight: 600;
 }
+.proc-row .chip.rec {
+  color: #0a1016;
+  background: var(--red);
+  border-color: var(--red);
+  font-weight: 600;
+}
+
+/* ---------- recordings ---------- */
+
+.clip-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.clip-go {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+}
+.clip-go.playing {
+  border-color: var(--amber);
+}
+.clip-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clip-sub {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+  letter-spacing: 0.5px;
+}
+.clip-btn {
+  flex: 0 0 auto;
+  width: 38px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--dim);
+  font-size: 13px;
+}
+.clip-btn:active { color: var(--amber); border-color: var(--amber); }
 .proc-info {
   font-family: var(--mono);
   font-size: 10px;
