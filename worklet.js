@@ -113,12 +113,12 @@ function nrIfft(re, im) {
 
 // A glottal-pulse-ish harmonic stack shaped by three formants, plus its
 // quadrature twin so a station can be synthesised as a single sideband.
-const VOICE = new Float32Array(VOICE_N);
-const VOICE_Q = new Float32Array(VOICE_N);
-(() => {
-  const formants = [[620, 1.0, 90], [1250, 0.55, 110], [2500, 0.25, 140]];
-  for (let k = 1; k <= 28; k++) {
-    const f = 110 * k;
+function buildVoice(baseHz, formants) {
+  const g = new Float32Array(VOICE_N);
+  const q = new Float32Array(VOICE_N);
+  const maxK = Math.floor(3400 / baseHz);
+  for (let k = 1; k <= maxK; k++) {
+    const f = baseHz * k;
     let a = 0;
     for (let i = 0; i < formants.length; i++) {
       const fm = formants[i];
@@ -127,15 +127,24 @@ const VOICE_Q = new Float32Array(VOICE_N);
     a /= Math.pow(k, 0.9);
     for (let i = 0; i < VOICE_N; i++) {
       const ph = 2 * Math.PI * k * i / VOICE_N;
-      VOICE[i] += a * Math.cos(ph);
-      VOICE_Q[i] += a * Math.sin(ph);
+      g[i] += a * Math.cos(ph);
+      q[i] += a * Math.sin(ph);
     }
   }
   let rms = 0;
-  for (let i = 0; i < VOICE_N; i++) rms += VOICE[i] * VOICE[i];
+  for (let i = 0; i < VOICE_N; i++) rms += g[i] * g[i];
   rms = Math.sqrt(rms / VOICE_N) || 1;
-  for (let i = 0; i < VOICE_N; i++) { VOICE[i] /= rms; VOICE_Q[i] /= rms; }
-})();
+  for (let i = 0; i < VOICE_N; i++) { g[i] /= rms; q[i] /= rms; }
+  return { g, q };
+}
+
+const _vA = buildVoice(110, [[620, 1.0, 90], [1250, 0.55, 110], [2500, 0.25, 140]]);
+const VOICE = _vA.g;
+const VOICE_Q = _vA.q;
+// a slower, lower voice for automated broadcasts (ATIS / weather)
+const _vB = buildVoice(92, [[480, 1.0, 80], [1080, 0.50, 100], [2350, 0.22, 130]]);
+const BCAST = _vB.g;
+const BCAST_Q = _vB.q;
 
 // ---------------------------------------------------------------- morse
 
@@ -876,7 +885,28 @@ class RadioProcessor extends AudioWorkletProcessor {
           cr = ncr;
         }
         st.vph = vph; st.env = env; st.target = tgt; st.envC = envC;
-      } else if (st.kind === 'FM') {
+      } else if (st.kind === 'AMBC') {
+        // AM voice broadcast with a looping, even-paced delivery
+        const f0inc = st.f0 / Fs;
+        let vph = st.vph, env = st.env, tgt = st.target, envC = st.envC;
+        for (let i = 0; i < n; i++) {
+          vph += f0inc;
+          if (vph >= 1) vph -= 1;
+          const idx = (vph * VOICE_N) | 0;
+          if (--envC <= 0) {
+            envC = ((0.12 + Math.random() * 0.3) * Fs) | 0;
+            tgt = Math.random() < 0.8 ? 0.5 + Math.random() * 0.5 : 0.02;
+          }
+          env += (tgt - env) * 0.003;
+          const m = 1 + 0.5 * BCAST[idx] * env;
+          outI[i] += amp * m * cr;
+          outQ[i] += amp * m * ci;
+          const ncr = cr * cm - ci * sm;
+          ci = cr * sm + ci * cm;
+          cr = ncr;
+        }
+        st.vph = vph; st.env = env; st.target = tgt; st.envC = envC;
+      } else if (st.kind === 'FM' || st.kind === 'FMWX') {
         const f0inc = st.f0 / Fs;
         const devInc = FM_DEV / Fs;
         let vph = st.vph, env = st.env, tgt = st.target, envC = st.envC;
@@ -885,11 +915,11 @@ class RadioProcessor extends AudioWorkletProcessor {
           if (vph >= 1) vph -= 1;
           const idx = (vph * VOICE_N) | 0;
           if (--envC <= 0) {
-            envC = ((0.06 + Math.random() * 0.2) * Fs) | 0;
+            envC = ((st.kind === 'FMWX' ? 0.12 + Math.random() * 0.3 : 0.06 + Math.random() * 0.2) * Fs) | 0;
             tgt = Math.random() < 0.65 ? 0.4 + Math.random() * 0.6 : 0.03;
           }
           env += (tgt - env) * 0.004;
-          const vi = VOICE[idx] * env;
+          const vi = (st.kind === 'FMWX' ? BCAST[idx] : VOICE[idx]) * env;
           const a = 2 * Math.PI * devInc * vi;
           const a2 = a * a;
           const ca = 1 - a2 * 0.5 + a2 * a2 / 24;

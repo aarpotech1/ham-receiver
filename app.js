@@ -76,6 +76,31 @@
         { f: 147060000, k: 'FM', a: 0.12, call: 'W9RPT' },
       ],
     },
+    {
+      id: 'air', name: 'AIR', lo: 118000000, hi: 136975000,
+      def: { f: 121500000, mode: 'AM' }, forceMode: 'AM',
+      stations: [
+        { f: 121500000, k: 'AMBC', a: 0.30, call: 'KJFK ATIS' },
+        { f: 124850000, k: 'AMBC', a: 0.22, call: 'KSFO ATIS' },
+        { f: 127000000, k: 'AMBC', a: 0.18, call: 'EGLL ATIS' },
+        { f: 134200000, k: 'AMBC', a: 0.16, call: 'VOLMET' },
+        { f: 118100000, k: 'AM', a: 0.10, call: 'TOWER' },
+        { f: 131800000, k: 'AM', a: 0.08, call: 'TRAFFIC' },
+      ],
+    },
+    {
+      id: 'wx', name: 'WX', lo: 162400000, hi: 162550000,
+      def: { f: 162550000, mode: 'FM' }, forceMode: 'FM',
+      stations: [
+        { f: 162400000, k: 'FMWX', a: 0.22, call: 'WX-1' },
+        { f: 162425000, k: 'FMWX', a: 0.18, call: 'WX-2' },
+        { f: 162450000, k: 'FMWX', a: 0.20, call: 'WX-3' },
+        { f: 162475000, k: 'FMWX', a: 0.16, call: 'WX-4' },
+        { f: 162500000, k: 'FMWX', a: 0.20, call: 'WX-5' },
+        { f: 162525000, k: 'FMWX', a: 0.14, call: 'WX-6' },
+        { f: 162550000, k: 'FMWX', a: 0.26, call: 'WX-7' },
+      ],
+    },
   ];
 
   // Band plan: the sub-portions of each band the receiver can show, by
@@ -113,6 +138,15 @@
       { lo: 144000000, hi: 144100000, t: 'CW', k: 'cw' },
       { lo: 144100000, hi: 145500000, t: 'DIGI', k: 'digi' },
       { lo: 145500000, hi: 148000000, t: 'FM', k: 'fm' },
+    ],
+    'air': [
+      { lo: 118000000, hi: 121500000, t: 'ATC', k: 'am' },
+      { lo: 121500000, hi: 124000000, t: 'ATIS', k: 'digi' },
+      { lo: 124000000, hi: 132000000, t: 'CTA', k: 'am' },
+      { lo: 132000000, hi: 136975000, t: 'VOLMET', k: 'phone' },
+    ],
+    'wx': [
+      { lo: 162400000, hi: 162550000, t: 'NOAA', k: 'fm' },
     ],
   };
 
@@ -246,6 +280,14 @@
       case 'FM': return 6000;
       default: return 2400;
     }
+  }
+
+  // The mode actually sent to the receiver for the band: the aviation band
+  // is AM and the weather channels are FM whatever the controls say.
+  function bandMode() {
+    const b = BANDS[S.bandIdx];
+    if (b.forceMode) return b.forceMode;
+    return S.mode;
   }
   function bwRange(mode) {
     switch (mode) {
@@ -462,7 +504,7 @@
     const b = BANDS[S.bandIdx];
     post({ type: 'stations', list: b.stations });
     post({ type: 'bw', bw: S.bw });
-    post({ type: 'mode', mode: S.mode });
+    post({ type: 'mode', mode: bandMode() });
     post({ type: 'fc', fc: S.fc });
     post({ type: 'tune', dial: S.dial });
     post({ type: 'volume', volume: S.volume });
@@ -882,8 +924,8 @@
     if (!m) return;
     const idx = BANDS.findIndex((b) => m.f >= b.lo && m.f <= b.hi);
     if (idx >= 0) S.bandIdx = idx;
-    S.mode = m.mode;
-    S.bw = clampBw(m.mode, m.bw);
+    S.mode = (idx >= 0 && BANDS[idx].forceMode) ? BANDS[idx].forceMode : m.mode;
+    S.bw = clampBw(S.mode, (idx >= 0 && BANDS[idx].forceMode) ? Math.max(6000, m.bw) : m.bw);
     S.dial = m.f;
     S.fc = m.f;
     syncAll();
@@ -934,7 +976,7 @@
       if (S.dial >= plan[i].lo && S.dial <= plan[i].hi) { bandText = b.name + ' ' + plan[i].t; break; }
     }
     elBandName.textContent = bandText;
-    elModeName.textContent = S.mode;
+    elModeName.textContent = bandMode();
     elBwName.textContent = formatBw(S.bw);
   }
 
@@ -969,13 +1011,14 @@
     S.bandIdx = i;
     S.dial = b.def.f;
     S.fc = b.def.f;
-    S.mode = b.def.mode;
+    S.mode = b.forceMode || b.def.mode;
     S.bw = defaultBw(S.mode);
     syncAll();
     tuneDongle();
     refreshChips();
     syncBwSlider();
     renderReadout();
+    drawKnob();
     needDraw = true;
   }
 
@@ -983,14 +1026,14 @@
     S.mode = m;
     S.bw = defaultBw(m);
     post({ type: 'bw', bw: S.bw });
-    post({ type: 'mode', mode: m });
+    post({ type: 'mode', mode: bandMode() });
     refreshChips();
     syncBwSlider();
     renderReadout();
   }
 
   function syncBwSlider() {
-    const [lo, hi] = bwRange(S.mode);
+    const [lo, hi] = bwRange(bandMode());
     elBw.min = String(lo);
     elBw.max = String(hi);
     elBw.value = String(S.bw);
@@ -2494,8 +2537,8 @@
       } else {
         setDial(job.f);
       }
-      S.mode = job.mode;
-      S.bw = clampBw(job.mode, S.bw);
+      S.mode = BANDS[S.bandIdx].forceMode || job.mode;
+      S.bw = clampBw(S.mode, S.bw);
       syncAll();
       tuneDongle();
       refreshChips();
@@ -2949,10 +2992,12 @@
 
   // Move the receiver to an f/mode/bw and keep everything in step.
   function tuneTo(f, mode, bw) {
-    const idx = BANDS.findIndex((b) => f >= b.lo && f <= b.hi);
+    const idx = BANDS.findIndex((x) => f >= x.lo && f <= x.hi);
     if (idx >= 0) S.bandIdx = idx;
-    S.mode = mode;
-    S.bw = clampBw(mode, bw);
+    const b = BANDS[S.bandIdx];
+    const forced = idx >= 0 && !!b.forceMode;
+    S.mode = forced ? b.forceMode : mode;
+    S.bw = clampBw(S.mode, forced ? Math.max(6000, bw) : bw);
     S.dial = Math.round(f);
     S.fc = Math.round(f);
     syncAll();
