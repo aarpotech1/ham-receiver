@@ -111,6 +111,7 @@
     stepIdx: 2,
     powered: false,
     span: 48000,
+    source: 'sim',
   };
   S.dial = BANDS[S.bandIdx].def.f;
   S.fc = S.dial;
@@ -137,6 +138,14 @@
   const elStepSel = $('stepSel');
   const elEntry = $('entry');
   const elEntryInput = $('entryInput');
+  const elSourceBtn = $('sourceBtn');
+  const elSrcModal = $('srcModal');
+  const elSrcSim = $('srcSim');
+  const elSrcRtl = $('srcRtl');
+  const elRtlHost = $('rtlHost');
+  const elRtlPort = $('rtlPort');
+  const elRtlConnect = $('rtlConnect');
+  const elRtlStatus = $('rtlStatus');
 
   const panCtx = elPan.getContext('2d');
   const fallCtx = elFall.getContext('2d');
@@ -166,11 +175,18 @@
         node.port.onmessage = onFrame;
         node.connect(ctx.destination);
         S.span = ctx.sampleRate || 48000;
+        liveK = calcK();
+        applySource();
+        if (S.source === 'rtl') {
+          sendCmd(0x02, liveK * S.span);
+          sendCmd(0x01, Math.round(S.fc));
+        }
         resize();
       }
       await ctx.resume();
       S.powered = true;
       post({ type: 'power', on: true });
+      if (S.source === 'rtl') post({ type: 'flush' });
       syncAll();
       elOverlay.classList.add('hidden');
       elPower.classList.add('on');
@@ -198,12 +214,160 @@
     post({ type: 'fc', fc: S.fc });
     post({ type: 'tune', dial: S.dial });
     post({ type: 'volume', volume: S.volume });
-    post({ type: 'squelch', thresh: squelchThresh() });
+    post({ type: 'squelch', thresh: squelchThresh(), db: squelchDb() });
   }
 
   function squelchThresh() {
     if (S.squelch <= 0) return 0;
     return Math.pow(10, (-75 + 0.7 * S.squelch) / 10);
+  }
+
+  // The same setting expressed as dB above the measured band noise, which is
+  // what the worklet uses when the source is a live dongle.
+  function squelchDb() {
+    if (S.squelch <= 0) return -100;
+    return 0.7 * S.squelch - 26.1;
+  }
+
+  // ------------------------------------------------------------------ source
+
+  let ws = null;
+  let liveK = 5;
+  let gotHeader = false;
+
+  function calcK() {
+    const fs = S.span || 48000;
+    return Math.max(4, Math.ceil(240000 / fs));
+  }
+
+  function sendCmd(cmd, param) {
+    if (!ws || ws.readyState !== 1) return;
+    const b = new Uint8Array(5);
+    b[0] = cmd;
+    b[1] = (param >>> 24) & 255;
+    b[2] = (param >>> 16) & 255;
+    b[3] = (param >>> 8) & 255;
+    b[4] = param & 255;
+    ws.send(b);
+  }
+
+  function tuneDongle() {
+    if (S.source !== 'rtl') return;
+    sendCmd(0x01, Math.max(0, Math.round(S.fc)));
+    post({ type: 'flush' });
+  }
+
+  function applySource() {
+    post({ type: 'source', live: S.source === 'rtl', k: liveK });
+  }
+
+  function setStatus(text, cls) {
+    elRtlStatus.textContent = text;
+    elRtlStatus.className = 'src-status' + (cls ? ' ' + cls : '');
+  }
+
+  function refreshSourceUI() {
+    const live = S.source === 'rtl';
+    elSrcSim.classList.toggle('active', !live);
+    elSrcRtl.classList.toggle('active', live);
+    elSourceBtn.textContent = live ? 'RTL' : 'SIM';
+    elSourceBtn.classList.toggle('live', live);
+    elRtlConnect.textContent = live ? 'Disconnect' : 'Connect';
+    elRtlConnect.classList.toggle('on', live);
+  }
+
+  function connectRtl() {
+    const hostRaw = elRtlHost.value.trim();
+    const portRaw = elRtlPort.value.trim() || '1234';
+    if (!hostRaw) {
+      setStatus('Enter the host running rtl_tcp', 'err');
+      return;
+    }
+    try {
+      localStorage.setItem('rtlHost', hostRaw);
+      localStorage.setItem('rtlPort', portRaw);
+    } catch (e) { /* storage may be off */ }
+
+    const scheme = /^wss:\/\//i.test(hostRaw) ? 'wss://'
+      : /^ws:\/\//i.test(hostRaw) ? 'ws://'
+        : (location.protocol === 'https:' ? 'wss://' : 'ws://');
+    const host = hostRaw.replace(/^wss?:\/\//i, '').replace(/\/+$/, '');
+    const url = scheme + host + (/:\d+$/.test(host) ? '' : ':' + portRaw);
+
+    if (ws) {
+      const old = ws;
+      ws = null;
+      try { old.close(); } catch (e) { /* ignore */ }
+    }
+
+    let sock;
+    try {
+      sock = new WebSocket(url);
+    } catch (err) {
+      setStatus('Bad address: ' + url, 'err');
+      return;
+    }
+    ws = sock;
+    sock.binaryType = 'arraybuffer';
+    gotHeader = false;
+    liveK = calcK();
+    liveOffsetReady = false;
+    let errMsg = '';
+    setStatus('Connecting to ' + url + ' …', '');
+
+    sock.onopen = () => {
+      if (ws !== sock) return;
+      setStatus('Connected — ' + (liveK * S.span) + ' Hz', 'ok');
+      sendCmd(0x02, liveK * S.span);   // sample rate
+      sendCmd(0x03, 0);                // automatic gain
+      sendCmd(0x01, Math.max(0, Math.round(S.fc)));  // centre frequency
+      S.source = 'rtl';
+      refreshSourceUI();
+      applySource();
+    };
+
+    sock.onmessage = (ev) => {
+      if (ws !== sock || S.source !== 'rtl') return;
+      if (typeof ev.data === 'string') return;
+      let buf = new Uint8Array(ev.data);
+      if (!gotHeader) {
+        gotHeader = true;
+        if (buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x54 && buf[2] === 0x4c && buf[3] === 0x30) {
+          buf = buf.slice(12);
+        }
+      }
+      if (buf.length & 1) buf = buf.subarray(0, buf.length - 1);
+      if (!buf.length) return;
+      if (node && S.powered) node.port.postMessage({ type: 'iq', buf }, [buf.buffer]);
+    };
+
+    sock.onerror = () => {
+      if (ws !== sock) return;
+      errMsg = 'Could not open ' + url + ' — check the bridge is running and reachable';
+    };
+
+    sock.onclose = () => {
+      if (ws !== sock) return;
+      ws = null;
+      const wasLive = S.source === 'rtl';
+      S.source = 'sim';
+      refreshSourceUI();
+      if (node) applySource();
+      setStatus(errMsg || (wasLive ? 'Disconnected — back to the simulated band'
+        : 'Connection closed before rtl_tcp answered'), errMsg ? 'err' : '');
+    };
+  }
+
+  function disconnectRtl() {
+    const old = ws;
+    ws = null;
+    if (old) {
+      try { old.close(); } catch (e) { /* ignore */ }
+    }
+    S.source = 'sim';
+    refreshSourceUI();
+    if (node) applySource();
+    setStatus('Using the simulated band', '');
   }
 
   // ------------------------------------------------------------------ display
@@ -257,6 +421,7 @@
     S.mode = b.def.mode;
     S.bw = defaultBw(S.mode);
     syncAll();
+    tuneDongle();
     refreshChips();
     syncBwSlider();
     renderReadout();
@@ -287,6 +452,7 @@
     if (Math.abs(f - S.fc) > S.span * 0.42) {
       S.fc = f;
       post({ type: 'fc', fc: f });
+      tuneDongle();
     }
     post({ type: 'tune', dial: f });
     renderReadout();
@@ -360,8 +526,32 @@
   let meterS = 0;
   let needDraw = true;
 
+  // Live dongles arrive with an unknown absolute level, so the panadapter is
+  // auto-levelled: the band noise (spectrum median) is pinned near the bottom
+  // of the colour scale.
+  let liveOffset = 0;
+  let liveOffsetReady = false;
+  const specSortBuf = new Float32Array(1024);
+
   function onFrame(m) {
     if (m.type !== 'frame') return;
+    if (S.source === 'rtl' && m.spec) {
+      const s = m.spec;
+      let j = 0;
+      for (let i = 2; i < s.length && j < specSortBuf.length; i += 4) specSortBuf[j++] = s[i];
+      if (j > 8) {
+        const part = specSortBuf.subarray(0, j);
+        part.sort();
+        const med = part[j >> 1];
+        const want = -76 - med;
+        if (!liveOffsetReady) {
+          liveOffset = want;
+          liveOffsetReady = true;
+        } else {
+          liveOffset += (want - liveOffset) * 0.08;
+        }
+      }
+    }
     latestSpec = m.spec;
     meterS = m.s;
     updateMeter(m.s);
@@ -390,9 +580,10 @@
 
     const spec = latestSpec;
     const N = smooth.length;
+    const specOff = S.source === 'rtl' ? liveOffset : 0;
     if (spec) {
       for (let i = 0; i < N; i++) {
-        const v = spec[i];
+        const v = spec[i] + specOff;
         smooth[i] = v > smooth[i] ? smooth[i] + (v - smooth[i]) * 0.7 : smooth[i] + (v - smooth[i]) * 0.22;
       }
     }
@@ -553,12 +744,25 @@
   });
   elSql.addEventListener('input', () => {
     S.squelch = Number(elSql.value);
-    post({ type: 'squelch', thresh: squelchThresh() });
+    post({ type: 'squelch', thresh: squelchThresh(), db: squelchDb() });
   });
   elBw.addEventListener('input', () => {
     S.bw = Number(elBw.value);
     post({ type: 'bw', bw: S.bw });
     renderReadout();
+  });
+
+  // ---- source picker ----
+
+  elSourceBtn.addEventListener('click', () => {
+    elSrcModal.classList.remove('hidden');
+    if (!S.powered) setStatus('Saving for when the receiver is powered on', '');
+  });
+  $('srcClose').addEventListener('click', () => elSrcModal.classList.add('hidden'));
+  elSrcSim.addEventListener('click', () => disconnectRtl());
+  elSrcRtl.addEventListener('click', () => connectRtl());
+  elRtlConnect.addEventListener('click', () => {
+    if (S.source === 'rtl') disconnectRtl(); else connectRtl();
   });
 
   // ---- frequency entry ----
@@ -589,6 +793,7 @@
       S.fc = Math.round(hz);
       S.dial = Math.round(hz);
       syncAll();
+      tuneDongle();
       refreshChips();
       renderReadout();
       needDraw = true;
@@ -620,6 +825,11 @@
 
   elStepSel.textContent = STEPS[S.stepIdx] >= 1000 ? STEPS[S.stepIdx] / 1000 + 'k' : String(STEPS[S.stepIdx]);
   elVol.value = String(Math.round(S.volume * 100));
+  try {
+    elRtlHost.value = localStorage.getItem('rtlHost') || '';
+    elRtlPort.value = localStorage.getItem('rtlPort') || '1234';
+  } catch (e) { /* storage may be off */ }
+  refreshSourceUI();
 
   buildChips();
   syncBwSlider();

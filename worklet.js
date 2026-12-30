@@ -34,6 +34,24 @@ function designLowpass(taps, cutoffNorm) {
   return h;
 }
 
+// Hamming-windowed sinc, used by the live decimator: a narrower transition than
+// the Blackman design above, at the cost of stopband depth.
+function designDecimator(taps, cutoffNorm) {
+  const h = new Float32Array(taps);
+  const M = taps - 1;
+  const fc = cutoffNorm;
+  let sum = 0;
+  for (let n = 0; n < taps; n++) {
+    const m = n - M / 2;
+    const s = (m === 0) ? 2 * fc : Math.sin(2 * Math.PI * fc * m) / (Math.PI * m);
+    const w = 0.54 - 0.46 * Math.cos(2 * Math.PI * n / M);
+    h[n] = s * w;
+    sum += h[n];
+  }
+  for (let n = 0; n < taps; n++) h[n] /= sum;
+  return h;
+}
+
 // ---------------------------------------------------------------- FFT
 
 const FFT = (() => {
@@ -162,6 +180,22 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.qrnLeft = 0;
     this.qrnAmp = 0;
 
+    // live (rtl_tcp) source: 8-bit I/Q arrives at liveK * Fs and is decimated
+    // to Fs before it enters the receiver chain
+    this.live = false;
+    this.liveK = 5;
+    this.liveCap = 16384;
+    this.liveMask = this.liveCap - 1;
+    this.liveI = new Float32Array(this.liveCap);
+    this.liveQ = new Float32Array(this.liveCap);
+    this.liveWrite = 0;
+    this.liveRead = 0;
+    this.hLive = null;
+    this.livePowSum = 0;
+    this.livePowCount = 0;
+    this.livePn = 0;
+    this.sqDb = -100;
+
     // receiver state
     this.h1 = designLowpass(TAPS1, STAGE1_CUTOFF / this.Fs);
     this.r1i = new Float32Array(TAPS1);
@@ -253,9 +287,19 @@ class RadioProcessor extends AudioWorkletProcessor {
         break;
       case 'squelch':
         this.sqThresh = m.thresh;
+        if (m.db != null) this.sqDb = m.db;
         break;
       case 'agc':
         this.agcOn = !!m.on;
+        break;
+      case 'source':
+        this.setLive(!!m.live, m.k || 5);
+        break;
+      case 'iq':
+        if (this.live) this.pushIq(m.buf);
+        break;
+      case 'flush':
+        if (this.live) this.liveRead = this.liveWrite;
         break;
       default:
         break;
@@ -272,6 +316,96 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.bqX1 = 0; this.bqX2 = 0; this.bqY1 = 0; this.bqY2 = 0;
     this.specRe.fill(0); this.specIm.fill(0);
     this.specPos = 0;
+  }
+
+  // ------------------------------------------------------------ live source
+
+  setLive(on, k) {
+    this.live = !!on;
+    if (on) {
+      const kk = Math.max(2, Math.round(k));
+      this.liveK = kk;
+      if (!this.hLive || this.hLiveK !== kk) {
+        const taps = (33 * kk) | 1;
+        this.hLive = designDecimator(taps, 0.4 / kk);
+        this.hLiveK = kk;
+      }
+      this.liveWrite = 0;
+      this.liveRead = 0;
+      this.livePowSum = 0;
+      this.livePowCount = 0;
+      this.livePn = 0;
+    } else {
+      this.liveRead = this.liveWrite;
+    }
+    this.resetState();
+  }
+
+  // Convert an unsigned 8-bit rtl_tcp chunk into the complex ring.
+  pushIq(buf) {
+    const mask = this.liveMask;
+    const ringI = this.liveI, ringQ = this.liveQ;
+    const limit = this.liveCap - 64;
+    let w = this.liveWrite;
+    const r = this.liveRead;
+    let sum = this.livePowSum;
+    let cnt = this.livePowCount;
+    const n = buf.length >> 1;
+    const scale = 1 / 127.5;
+    for (let i = 0; i < n; i++) {
+      const vi = (buf[2 * i] - 127.5) * scale;
+      const vq = (buf[2 * i + 1] - 127.5) * scale;
+      sum += vi * vi + vq * vq;
+      cnt++;
+      if (w - r < limit) {
+        const idx = w & mask;
+        ringI[idx] = vi;
+        ringQ[idx] = vq;
+        w++;
+      }
+    }
+    this.liveWrite = w;
+    this.livePowSum = sum;
+    this.livePowCount = cnt;
+  }
+
+  // Polyphase decimation from liveK * Fs down to Fs.
+  pullLive(n) {
+    const outI = this.bI, outQ = this.bQ;
+    const mask = this.liveMask;
+    const maskH = mask;
+    const h = this.hLive;
+    if (!h) {
+      for (let i = 0; i < n; i++) { outI[i] = 0; outQ[i] = 0; }
+      return;
+    }
+    const N = h.length;
+    const K = this.liveK;
+    const ringI = this.liveI, ringQ = this.liveQ;
+    const w = this.liveWrite;
+    let r = this.liveRead;
+
+    const high = this.liveCap - N - K * n - 64;
+    if (high > 0 && w - r > high) r = w - high;
+
+    let i = 0;
+    for (; i < n; i++) {
+      const pos = r + N - 1;
+      if (pos >= w) break;
+      let accI = 0, accQ = 0;
+      let idx = pos & maskH;
+      for (let k = 0; k < N; k++) {
+        const hk = h[k];
+        accI += ringI[idx] * hk;
+        accQ += ringQ[idx] * hk;
+        idx = (idx - 1) & maskH;
+      }
+      outI[i] = accI;
+      outQ[i] = accQ;
+      r += K;
+    }
+    for (; i < n; i++) { outI[i] = 0; outQ[i] = 0; }
+    this.liveRead = r;
   }
 
   setStations(list) {
@@ -495,7 +629,22 @@ class RadioProcessor extends AudioWorkletProcessor {
       out[i] = 10 * Math.log10(m2 + 1e-14);
     }
     const dB = 10 * Math.log10(this.sqP + 1e-12);
-    const s = 9 + (dB + 16.5) / 6;
+    let s;
+    if (this.live) {
+      // no absolute calibration is possible for an unknown dongle/gain, so
+      // read the meter against the measured band noise: noise sits near S3
+      if (this.livePowCount > 0) {
+        const pmean = this.livePowSum / this.livePowCount;
+        this.livePowSum = 0;
+        this.livePowCount = 0;
+        this.livePn = pmean * (this.bw / (this.liveK * this.Fs));
+      }
+      const cal = 10 * Math.log10(this.livePn + 1e-15) + 36;
+      s = 9 + (dB - cal) / 6;
+    } else {
+      s = 9 + (dB + 16.5) / 6;
+    }
+    if (s < 0) s = 0; else if (s > 60) s = 60;
     this.port.postMessage({ type: 'frame', spec: out, s, dB }, [out.buffer]);
   }
 
@@ -512,7 +661,8 @@ class RadioProcessor extends AudioWorkletProcessor {
     }
     if (n > 128) { out.fill(0); return true; }
 
-    this.simulate(n);
+    if (this.live) this.pullLive(n);
+    else this.simulate(n);
 
     // ---- spectrum ring ----
     const sr = this.specRe, si = this.specIm;
@@ -570,6 +720,9 @@ class RadioProcessor extends AudioWorkletProcessor {
     const a32 = this.a32;
     const mode = this.mode;
     const sqThresh = this.sqThresh;
+    const sqLim = (this.live && this.livePn > 0)
+      ? this.livePn * Math.pow(10, this.sqDb / 10)
+      : sqThresh;
     const agcOn = this.agcOn;
     let hpX = this.hpX, hpY = this.hpY, env = this.env, gain = this.gain;
     let sqP = this.sqP, gate = this.gate, fmI = this.fmI, fmQ = this.fmQ;
@@ -616,7 +769,7 @@ class RadioProcessor extends AudioWorkletProcessor {
       gain += (gTarget - gain) * 0.004;
 
       // squelch gate
-      const want = sqP > sqThresh ? 1 : 0;
+      const want = sqP > sqLim ? 1 : 0;
       gate += (want - gate) * 0.08;
 
       a32[j] = (agcOn ? a * gain : a * 4) * gate;

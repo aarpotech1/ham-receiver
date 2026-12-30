@@ -14,7 +14,10 @@
 
   <header>
     <div class="brand">HAM<span>RECEIVER</span></div>
-    <button id="power" class="power">POWER</button>
+    <div class="head-right">
+      <button id="sourceBtn" class="power">SIM</button>
+      <button id="power" class="power">POWER</button>
+    </div>
   </header>
 
   <nav id="bands" class="chips" aria-label="Band"></nav>
@@ -67,6 +70,26 @@
     <div class="modal-actions">
       <button id="entryCancel">Cancel</button>
       <button id="entryOk" class="primary">Tune</button>
+    </div>
+  </div>
+</div>
+
+<div id="srcModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Signal source</div>
+    <div class="src-opts">
+      <button id="srcSim" class="chip active">Simulated band</button>
+      <button id="srcRtl" class="chip">rtl_tcp dongle</button>
+    </div>
+    <div class="src-box">
+      <label>Host<input id="rtlHost" type="text" inputmode="url" placeholder="192.168.1.20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Port<input id="rtlPort" type="tel" inputmode="numeric" value="1234" autocomplete="off"></label>
+      <div class="modal-hint">Needs a WebSocket bridge in front of rtl_tcp, e.g. <code>websockify 1234 localhost:1234</code>. On an https page use a <code>wss://</code> bridge.</div>
+      <button id="rtlConnect" class="primary">Connect</button>
+      <div id="rtlStatus" class="src-status">Not connected</div>
+    </div>
+    <div class="modal-actions">
+      <button id="srcClose">Done</button>
     </div>
   </div>
 </div>
