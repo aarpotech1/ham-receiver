@@ -221,6 +221,7 @@
   const elCwText = $('cwText');
   const elRecBtn = $('recBtn');
   const elClipsBtn = $('clipsBtn');
+  const elPeakBtn = $('peakBtn');
   const elClipList = $('clipList');
   const elClipsModal = $('clipsModal');
   const elScanBtn = $('scanBtn');
@@ -1054,6 +1055,10 @@
       panCtx.stroke();
     }
 
+    // ---- one-minute peak markers ----
+    if (spec) peakUpdate(smooth, N, S.fc, S.span);
+    drawPeaks(N);
+
     // ---- band plan strip along the bottom of the panadapter ----
     drawPlan();
 
@@ -1098,6 +1103,69 @@
         d[o + 3] = 255;
       }
       fallCtx.putImageData(fallImg, 0, 0);
+    }
+  }
+
+  // ---- one-minute peak memory ----
+  //
+  // The window is cut into fixed frequency slices (PEAK_SLICES across the
+  // span). Each slice remembers the strongest level seen in it and when, and
+  // forgets it after a minute of not being matched.
+
+  const PEAK_SLICES = 128;
+  const PEAK_HOLD_MS = 60000;
+
+  let peaksOn = false;
+  let peakMem = new Float32Array(PEAK_SLICES);
+  let peakT = new Float32Array(PEAK_SLICES);
+  let peakFc = 0;
+  let peakSpan = 0;
+
+  function peakClear() {
+    peakMem.fill(0);
+    peakT.fill(0);
+  }
+
+  function peakUpdate(buf, N, fc, span) {
+    if (!peaksOn) return;
+    const now = performance.now();
+    if (peakFc !== fc || peakSpan !== span) {
+      // the window moved: the slices no longer mean the same frequencies
+      peakClear();
+      peakFc = fc;
+      peakSpan = span;
+    }
+    for (let s = 0; s < PEAK_SLICES; s++) {
+      const i0 = Math.floor((s * N) / PEAK_SLICES);
+      const i1 = Math.floor(((s + 1) * N) / PEAK_SLICES);
+      let m = 0;
+      for (let i = i0; i < i1 && i < N; i++) if (buf[i] > m) m = buf[i];
+      const age = now - peakT[s];
+      if (m > 0 && (m > peakMem[s] || age > PEAK_HOLD_MS)) {
+        peakMem[s] = m;
+        peakT[s] = now;
+      } else if (peakT[s] && age > PEAK_HOLD_MS) {
+        peakMem[s] = 0;
+        peakT[s] = 0;
+      }
+    }
+  }
+
+  function drawPeaks(N) {
+    if (!peaksOn) return;
+    const now = performance.now();
+    for (let s = 0; s < PEAK_SLICES; s++) {
+      const v = peakMem[s];
+      if (!v) continue;
+      const age = now - peakT[s];
+      if (age > PEAK_HOLD_MS) continue;
+      // fade out over the last third of the minute
+      const fade = Math.min(1, Math.max(0, (PEAK_HOLD_MS - age) / (PEAK_HOLD_MS * 0.35)));
+      const t = Math.max(0, Math.min(1, (v - DB_MIN) / (DB_MAX - DB_MIN)));
+      const y = panH - t * (panH - 16);
+      const x = ((s + 0.5) / PEAK_SLICES) * panW;
+      panCtx.fillStyle = 'rgba(255, 180, 84, ' + (0.55 * fade).toFixed(3) + ')';
+      panCtx.fillRect(x - 1, y - 1, 2, 2);
     }
   }
 
@@ -1874,6 +1942,15 @@
 
   elNrBtn.addEventListener('click', () => setNr(!S.nr));
   elNchBtn.addEventListener('click', () => setNotch(!S.nch, null));
+
+  elPeakBtn.addEventListener('click', () => {
+    peaksOn = !peaksOn;
+    peakClear();
+    peakFc = S.fc;
+    peakSpan = S.span;
+    elPeakBtn.classList.toggle('on', peaksOn);
+    needDraw = true;
+  });
 
   let audioDrag = false;
 
