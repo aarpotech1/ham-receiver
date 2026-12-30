@@ -1,0 +1,661 @@
+'use strict';
+
+// Radio DSP worklet.
+//
+// Runs entirely inside the audio thread: it synthesises a simulated HF band in
+// complex baseband, then feeds it through a real software-defined receiver
+// chain (mixer, anti-alias FIR, channel filter, demodulator, AGC, audio
+// filter) and posts the panadapter spectrum and S-meter back to the UI.
+
+const DEC = 4;              // decimation Fs -> Fs/4
+const TAPS1 = 47;           // anti-alias FIR at Fs
+const STAGE1_CUTOFF = 3400; // Hz
+const TAPS2 = 49;           // channel FIR at Fs/4
+const FFT_N = 1024;
+const VOICE_N = 2048;
+const CW_PITCH = 700;       // sidetone pitch, Hz
+const FM_DEV = 2000;        // nominal deviation, Hz
+
+// ---------------------------------------------------------------- filters
+
+function designLowpass(taps, cutoffNorm) {
+  const h = new Float32Array(taps);
+  const M = taps - 1;
+  const fc = cutoffNorm;
+  let sum = 0;
+  for (let n = 0; n < taps; n++) {
+    const m = n - M / 2;
+    const s = (m === 0) ? 2 * fc : Math.sin(2 * Math.PI * fc * m) / (Math.PI * m);
+    const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * n / M) + 0.08 * Math.cos(4 * Math.PI * n / M);
+    h[n] = s * w;
+    sum += h[n];
+  }
+  for (let n = 0; n < taps; n++) h[n] /= sum;
+  return h;
+}
+
+// ---------------------------------------------------------------- FFT
+
+const FFT = (() => {
+  const n = FFT_N;
+  const bits = Math.round(Math.log2(n));
+  const rev = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    let r = 0, x = i;
+    for (let b = 0; b < bits; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+    rev[i] = r;
+  }
+  const cosT = new Float32Array(n >> 1);
+  const sinT = new Float32Array(n >> 1);
+  for (let i = 0; i < n >> 1; i++) {
+    cosT[i] = Math.cos(2 * Math.PI * i / n);
+    sinT[i] = Math.sin(2 * Math.PI * i / n);
+  }
+  return function fft(re, im) {
+    for (let i = 0; i < n; i++) {
+      const j = rev[i];
+      if (j > i) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1;
+      const step = n / size;
+      for (let i = 0; i < n; i += size) {
+        for (let j = 0, k = 0; j < half; j++, k += step) {
+          const wr = cosT[k], wi = -sinT[k];
+          const a = i + j, b = a + half;
+          const tr = re[b] * wr - im[b] * wi;
+          const ti = re[b] * wi + im[b] * wr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti;
+          re[a] += tr; im[a] += ti;
+        }
+      }
+    }
+  };
+})();
+
+// ---------------------------------------------------------------- voice
+
+// A glottal-pulse-ish harmonic stack shaped by three formants, plus its
+// quadrature twin so a station can be synthesised as a single sideband.
+const VOICE = new Float32Array(VOICE_N);
+const VOICE_Q = new Float32Array(VOICE_N);
+(() => {
+  const formants = [[620, 1.0, 90], [1250, 0.55, 110], [2500, 0.25, 140]];
+  for (let k = 1; k <= 28; k++) {
+    const f = 110 * k;
+    let a = 0;
+    for (let i = 0; i < formants.length; i++) {
+      const fm = formants[i];
+      a += fm[1] / (1 + Math.pow((f - fm[0]) / fm[2], 2));
+    }
+    a /= Math.pow(k, 0.9);
+    for (let i = 0; i < VOICE_N; i++) {
+      const ph = 2 * Math.PI * k * i / VOICE_N;
+      VOICE[i] += a * Math.cos(ph);
+      VOICE_Q[i] += a * Math.sin(ph);
+    }
+  }
+  let rms = 0;
+  for (let i = 0; i < VOICE_N; i++) rms += VOICE[i] * VOICE[i];
+  rms = Math.sqrt(rms / VOICE_N) || 1;
+  for (let i = 0; i < VOICE_N; i++) { VOICE[i] /= rms; VOICE_Q[i] /= rms; }
+})();
+
+// ---------------------------------------------------------------- morse
+
+const MORSE = {
+  A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....',
+  I: '..', J: '.---', K: '-.-', L: '.-..', M: '--', N: '-.', O: '---', P: '.--.',
+  Q: '--.-', R: '.-.', S: '...', T: '-', U: '..-', V: '...-', W: '.--', X: '-..-',
+  Y: '-.--', Z: '--..', 0: '-----', 1: '.----', 2: '..---', 3: '...--', 4: '....-',
+  5: '.....', 6: '-....', 7: '--...', 8: '---..', 9: '----.', '/': '-..-.',
+};
+
+function cwSegments(call, wpm, Fs) {
+  const unit = Math.max(8, Math.round(Fs * 1.2 / wpm));
+  const text = String(call).toUpperCase();
+  const segs = [];
+  for (let c = 0; c < text.length; c++) {
+    const code = MORSE[text[c]];
+    if (!code) continue;
+    for (let s = 0; s < code.length; s++) {
+      const dash = code[s] === '-';
+      segs.push({ on: true, n: unit * (dash ? 3 : 1) });
+      segs.push({ on: false, n: unit });
+    }
+    segs[segs.length - 1].n += unit * 2;   // 3-unit gap between characters
+  }
+  if (segs.length) segs[segs.length - 1].n += unit * 4;   // 7-unit gap before the repeat
+  return segs.length ? segs : [{ on: false, n: unit * 4 }];
+}
+
+function hashStr(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+// ---------------------------------------------------------------- processor
+
+class RadioProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.Fs = sampleRate;
+    this.Fs4 = this.Fs / DEC;
+
+    // controls
+    this.powered = false;
+    this.fc = 7000000;
+    this.dial = 7185000;
+    this.mode = 'LSB';
+    this.bw = 2400;
+    this.volume = 0.6;
+    this.sqThresh = 0;
+    this.agcOn = true;
+
+    // simulator
+    this.stations = [];
+    this.noiseAmp = 0.02;
+    this.qrnLeft = 0;
+    this.qrnAmp = 0;
+
+    // receiver state
+    this.h1 = designLowpass(TAPS1, STAGE1_CUTOFF / this.Fs);
+    this.r1i = new Float32Array(TAPS1);
+    this.r1q = new Float32Array(TAPS1);
+    this.p1 = 0;
+    this.h2re = new Float32Array(TAPS2);
+    this.h2im = new Float32Array(TAPS2);
+    this.r2i = new Float32Array(TAPS2);
+    this.r2q = new Float32Array(TAPS2);
+    this.p2 = 0;
+    this.cr = 1;
+    this.ci = 0;
+    this.mixInc = 0;
+    this.hpX = 0;
+    this.hpY = 0;
+    this.env = 0;
+    this.gain = 1;
+    this.sqP = 0;
+    this.gate = 0;
+    this.fmI = 0;
+    this.fmQ = 0;
+    this.lastAudio = 0;
+    this.bqX1 = 0; this.bqX2 = 0; this.bqY1 = 0; this.bqY2 = 0;
+
+    // buffers
+    this.bI = new Float32Array(128);
+    this.bQ = new Float32Array(128);
+    this.d4i = new Float32Array(32);
+    this.d4q = new Float32Array(32);
+    this.a32 = new Float32Array(32);
+
+    // spectrum
+    this.specRe = new Float32Array(FFT_N);
+    this.specIm = new Float32Array(FFT_N);
+    this.specPos = 0;
+    this.frameSkip = 0;
+    this.win = new Float32Array(FFT_N);
+    for (let i = 0; i < FFT_N; i++) this.win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (FFT_N - 1));
+    this.fftRe = new Float32Array(FFT_N);
+    this.fftIm = new Float32Array(FFT_N);
+
+    // audio reconstruction lowpass (biquad, ~3.8 kHz)
+    const w0 = 2 * Math.PI * 3800 / this.Fs;
+    const cw = Math.cos(w0);
+    const al = Math.sin(w0) / (2 * 0.7071);
+    const a0 = 1 + al;
+    this.bqB0 = ((1 - cw) / 2) / a0;
+    this.bqB1 = (1 - cw) / a0;
+    this.bqB2 = this.bqB0;
+    this.bqA1 = (-2 * cw) / a0;
+    this.bqA2 = (1 - al) / a0;
+
+    this.updateChannel();
+    this.updateMixer();
+
+    this.port.onmessage = (e) => this.onMessage(e.data);
+  }
+
+  onMessage(m) {
+    switch (m.type) {
+      case 'power':
+        this.powered = !!m.on;
+        if (!this.powered) this.resetState();
+        break;
+      case 'stations':
+        this.setStations(m.list || []);
+        break;
+      case 'fc':
+        this.fc = m.fc;
+        for (let i = 0; i < this.stations.length; i++) {
+          this.stations[i].df = this.stations[i].freq - this.fc;
+        }
+        break;
+      case 'tune':
+        this.dial = m.dial;
+        this.updateMixer();
+        break;
+      case 'mode':
+        this.mode = m.mode;
+        this.updateChannel();
+        this.updateMixer();
+        break;
+      case 'bw':
+        this.bw = m.bw;
+        this.updateChannel();
+        break;
+      case 'volume':
+        this.volume = m.volume;
+        break;
+      case 'squelch':
+        this.sqThresh = m.thresh;
+        break;
+      case 'agc':
+        this.agcOn = !!m.on;
+        break;
+      default:
+        break;
+    }
+  }
+
+  resetState() {
+    this.r1i.fill(0); this.r1q.fill(0);
+    this.r2i.fill(0); this.r2q.fill(0);
+    this.hpX = 0; this.hpY = 0;
+    this.env = 0; this.gain = 1;
+    this.sqP = 0; this.gate = 0;
+    this.lastAudio = 0;
+    this.bqX1 = 0; this.bqX2 = 0; this.bqY1 = 0; this.bqY2 = 0;
+    this.specRe.fill(0); this.specIm.fill(0);
+    this.specPos = 0;
+  }
+
+  setStations(list) {
+    this.stations = list.map((s) => {
+      const call = s.call || 'TEST';
+      const kind = s.k || 'USB';
+      const st = {
+        freq: s.f,
+        df: s.f - this.fc,
+        kind,
+        amp: s.a == null ? 0.1 : s.a,
+        call,
+        ph: Math.random(),
+        vph: Math.random(),
+        f0: 88 + (hashStr(call) % 55),
+        env: 0.1,
+        target: 0.1,
+        envC: 0,
+        // CW
+        segs: kind === 'CW' ? cwSegments(call, s.wpm || 18, this.Fs) : null,
+        segI: 0,
+        segLeft: 0,
+        segOn: false,
+        // digital
+        symC: 0,
+        tone: 0,
+        txC: 0,
+        txOn: true,
+        fskPh: Math.random() * 6.28,
+      };
+      if (st.segs) {
+        st.segOn = st.segs[0].on;
+        st.segLeft = st.segs[0].n;
+      }
+      return st;
+    });
+  }
+
+  updateMixer() {
+    let f = this.dial - this.fc;
+    if (this.mode === 'CW') f -= CW_PITCH;
+    this.mixInc = 2 * Math.PI * f / this.Fs;
+  }
+
+  updateChannel() {
+    const Fs4 = this.Fs4;
+    let lo, hi;
+    switch (this.mode) {
+      case 'LSB': lo = -this.bw; hi = -150; break;
+      case 'USB': lo = 150; hi = this.bw; break;
+      case 'CW': lo = CW_PITCH - this.bw / 2; hi = CW_PITCH + this.bw / 2; break;
+      case 'AM': lo = -this.bw / 2; hi = this.bw / 2; break;
+      case 'FM': lo = -this.bw / 2; hi = this.bw / 2; break;
+      default: lo = -2400; hi = 2400;
+    }
+    const center = (lo + hi) / 2;
+    const hw = Math.max(80, (hi - lo) / 2);
+    const lp = designLowpass(TAPS2, hw / Fs4);
+    for (let k = 0; k < TAPS2; k++) {
+      const ang = 2 * Math.PI * center * k / Fs4;
+      this.h2re[k] = lp[k] * Math.cos(ang);
+      this.h2im[k] = lp[k] * Math.sin(ang);
+    }
+  }
+
+  // ------------------------------------------------------------ simulation
+
+  simulate(n) {
+    const outI = this.bI, outQ = this.bQ, Fs = this.Fs;
+    const noise = this.noiseAmp;
+    for (let i = 0; i < n; i++) {
+      outI[i] = (Math.random() * 2 - 1) * noise;
+      outQ[i] = (Math.random() * 2 - 1) * noise;
+    }
+
+    // static crashes (QRN)
+    if (this.qrnLeft > 0) {
+      for (let i = 0; i < n && this.qrnLeft > 0; i++) {
+        const v = (Math.random() * 2 - 1) * this.qrnAmp;
+        outI[i] += v;
+        outQ[i] += v * 0.6;
+        this.qrnAmp *= 0.9985;
+        this.qrnLeft--;
+      }
+    } else if (Math.random() < 0.003) {
+      this.qrnLeft = 400 + ((Math.random() * 1600) | 0);
+      this.qrnAmp = 0.05 + Math.random() * 0.25;
+    }
+
+    for (let s = 0; s < this.stations.length; s++) {
+      const st = this.stations[s];
+      if (Math.abs(st.df) > Fs * 0.5 + 2500) continue;
+      const amp = st.amp;
+      const inc = st.df / Fs;
+      const cm = Math.cos(2 * Math.PI * inc);
+      const sm = Math.sin(2 * Math.PI * inc);
+      let ph = st.ph;
+      ph -= Math.floor(ph);
+      let cr = Math.cos(2 * Math.PI * ph);
+      let ci = Math.sin(2 * Math.PI * ph);
+
+      if (st.kind === 'CW') {
+        const segs = st.segs;
+        let segI = st.segI, segLeft = st.segLeft, segOn = st.segOn;
+        for (let i = 0; i < n; i++) {
+          while (segLeft <= 0) {
+            segI++;
+            if (segI >= segs.length) segI = 0;
+            segOn = segs[segI].on;
+            segLeft = segs[segI].n;
+          }
+          if (segOn) {
+            outI[i] += amp * cr;
+            outQ[i] += amp * ci;
+          }
+          segLeft--;
+          const ncr = cr * cm - ci * sm;
+          ci = cr * sm + ci * cm;
+          cr = ncr;
+        }
+        st.segI = segI; st.segLeft = segLeft; st.segOn = segOn;
+      } else if (st.kind === 'USB' || st.kind === 'LSB' || st.kind === 'AM') {
+        const sgn = st.kind === 'LSB' ? -1 : 1;
+        const f0inc = st.f0 / Fs;
+        let vph = st.vph, env = st.env, tgt = st.target, envC = st.envC;
+        for (let i = 0; i < n; i++) {
+          vph += f0inc;
+          if (vph >= 1) vph -= 1;
+          const idx = (vph * VOICE_N) | 0;
+          if (--envC <= 0) {
+            envC = ((0.06 + Math.random() * 0.2) * Fs) | 0;
+            tgt = Math.random() < 0.65 ? 0.35 + Math.random() * 0.65 : 0.02;
+          }
+          env += (tgt - env) * 0.004;
+          const vi = VOICE[idx] * env;
+          const vq = VOICE_Q[idx] * env * sgn;
+          if (st.kind === 'AM') {
+            const m = 1 + 0.45 * vi;
+            outI[i] += amp * m * cr;
+            outQ[i] += amp * m * ci;
+          } else {
+            outI[i] += amp * (vi * cr - vq * ci);
+            outQ[i] += amp * (vi * ci + vq * cr);
+          }
+          const ncr = cr * cm - ci * sm;
+          ci = cr * sm + ci * cm;
+          cr = ncr;
+        }
+        st.vph = vph; st.env = env; st.target = tgt; st.envC = envC;
+      } else if (st.kind === 'FM') {
+        const f0inc = st.f0 / Fs;
+        const devInc = FM_DEV / Fs;
+        let vph = st.vph, env = st.env, tgt = st.target, envC = st.envC;
+        for (let i = 0; i < n; i++) {
+          vph += f0inc;
+          if (vph >= 1) vph -= 1;
+          const idx = (vph * VOICE_N) | 0;
+          if (--envC <= 0) {
+            envC = ((0.06 + Math.random() * 0.2) * Fs) | 0;
+            tgt = Math.random() < 0.65 ? 0.4 + Math.random() * 0.6 : 0.03;
+          }
+          env += (tgt - env) * 0.004;
+          const vi = VOICE[idx] * env;
+          const a = 2 * Math.PI * devInc * vi;
+          const a2 = a * a;
+          const ca = 1 - a2 * 0.5 + a2 * a2 / 24;
+          const sa = a - a2 * a / 6;
+          let ncr = cr * cm - ci * sm;
+          let nci = cr * sm + ci * cm;
+          const r2 = ncr * ca - nci * sa;
+          const i2 = ncr * sa + nci * ca;
+          cr = r2; ci = i2;
+          outI[i] += amp * cr;
+          outQ[i] += amp * ci;
+        }
+        st.vph = vph; st.env = env; st.target = tgt; st.envC = envC;
+      } else if (st.kind === 'FT8') {
+        const symLen = Math.round(0.16 * Fs);
+        const txLen = Math.round(12.64 * Fs);
+        const gapLen = Math.round(2.36 * Fs);
+        let symC = st.symC, tone = st.tone, txC = st.txC, txOn = st.txOn;
+        let fph = st.fskPh;
+        const base = st.df + 1000;
+        for (let i = 0; i < n; i++) {
+          if (--symC <= 0) {
+            symC = symLen;
+            tone = (Math.random() * 8) | 0;
+          }
+          if (--txC <= 0) {
+            txOn = !txOn;
+            txC = txOn ? txLen : gapLen;
+          }
+          if (txOn) {
+            fph += 2 * Math.PI * (base + tone * 6.25) / Fs;
+            outI[i] += amp * Math.cos(fph);
+            outQ[i] += amp * Math.sin(fph);
+          }
+        }
+        st.symC = symC; st.tone = tone; st.txC = txC; st.txOn = txOn; st.fskPh = fph - Math.floor(fph / 6.283185307179586) * 6.283185307179586;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ spectrum
+
+  sendFrame() {
+    const N = FFT_N;
+    const re = this.fftRe, im = this.fftIm, win = this.win;
+    const sr = this.specRe, si = this.specIm;
+    for (let i = 0; i < N; i++) {
+      re[i] = sr[i] * win[i];
+      im[i] = si[i] * win[i];
+    }
+    FFT(re, im);
+    const out = new Float32Array(N);
+    const half = N >> 1;
+    const norm = 1 / (N * N);
+    for (let i = 0; i < N; i++) {
+      const src = (i + half) & (N - 1);
+      const m2 = (re[src] * re[src] + im[src] * im[src]) * norm;
+      out[i] = 10 * Math.log10(m2 + 1e-14);
+    }
+    const dB = 10 * Math.log10(this.sqP + 1e-12);
+    const s = 9 + (dB + 16.5) / 6;
+    this.port.postMessage({ type: 'frame', spec: out, s, dB }, [out.buffer]);
+  }
+
+  // ------------------------------------------------------------ audio
+
+  process(inputs, outputs) {
+    const out = outputs[0] && outputs[0][0];
+    if (!out) return true;
+    const n = out.length;
+
+    if (!this.powered) {
+      out.fill(0);
+      return true;
+    }
+    if (n > 128) { out.fill(0); return true; }
+
+    this.simulate(n);
+
+    // ---- spectrum ring ----
+    const sr = this.specRe, si = this.specIm;
+    let sp = this.specPos;
+    for (let i = 0; i < n; i++) {
+      sr[sp] = this.bI[i];
+      si[sp] = this.bQ[i];
+      if (++sp === FFT_N) {
+        sp = 0;
+        if ((++this.frameSkip & 1) === 0) this.sendFrame();
+      }
+    }
+    this.specPos = sp;
+
+    // ---- mixer + anti-alias FIR, decimate by DEC ----
+    const h1 = this.h1, r1i = this.r1i, r1q = this.r1q;
+    const cm = Math.cos(this.mixInc), sm = Math.sin(this.mixInc);
+    let cr = this.cr, ci = this.ci, p1 = this.p1, w = 0;
+    const bI = this.bI, bQ = this.bQ, d4i = this.d4i, d4q = this.d4q;
+
+    for (let i = 0; i < n; i++) {
+      const xi = bI[i], xq = bQ[i];
+      const zi = xi * cr - xq * ci;
+      const zq = xi * ci + xq * cr;
+      const ncr = cr * cm - ci * sm;
+      ci = cr * sm + ci * cm;
+      cr = ncr;
+
+      r1i[p1] = zi;
+      r1q[p1] = zq;
+      let ai = 0, aq = 0, q = p1;
+      for (let k = 0; k < TAPS1; k++) {
+        const h = h1[k];
+        ai += r1i[q] * h;
+        aq += r1q[q] * h;
+        if (--q < 0) q = TAPS1 - 1;
+      }
+      if (++p1 === TAPS1) p1 = 0;
+
+      if ((i & (DEC - 1)) === DEC - 1) {
+        d4i[w] = ai;
+        d4q[w] = aq;
+        w++;
+      }
+    }
+    const mag = Math.sqrt(cr * cr + ci * ci) || 1;
+    this.cr = cr / mag;
+    this.ci = ci / mag;
+    this.p1 = p1;
+
+    // ---- channel filter + demod at Fs/4 ----
+    const Fs4 = this.Fs4;
+    const h2re = this.h2re, h2im = this.h2im, r2i = this.r2i, r2q = this.r2q;
+    let p2 = this.p2;
+    const a32 = this.a32;
+    const mode = this.mode;
+    const sqThresh = this.sqThresh;
+    const agcOn = this.agcOn;
+    let hpX = this.hpX, hpY = this.hpY, env = this.env, gain = this.gain;
+    let sqP = this.sqP, gate = this.gate, fmI = this.fmI, fmQ = this.fmQ;
+
+    for (let j = 0; j < w; j++) {
+      r2i[p2] = d4i[j];
+      r2q[p2] = d4q[j];
+      let yi = 0, yq = 0, q = p2;
+      for (let k = 0; k < TAPS2; k++) {
+        const hr = h2re[k], hi = h2im[k];
+        const xr = r2i[q], xq = r2q[q];
+        yi += hr * xr - hi * xq;
+        yq += hr * xq + hi * xr;
+        if (--q < 0) q = TAPS2 - 1;
+      }
+      if (++p2 === TAPS2) p2 = 0;
+
+      const pwr = yi * yi + yq * yq;
+      sqP += (pwr - sqP) * 0.01;
+
+      let a;
+      if (mode === 'AM') {
+        a = Math.sqrt(pwr);
+      } else if (mode === 'FM') {
+        const dot = fmI * yi + fmQ * yq;
+        const cross = fmI * yq - fmQ * yi;
+        a = Math.atan2(cross, dot) * (Fs4 / (2 * Math.PI)) / FM_DEV;
+        fmI = yi;
+        fmQ = yq;
+      } else {
+        a = yi;
+      }
+
+      // DC / rumble high-pass (~120 Hz at Fs/4)
+      hpY = a - hpX + 0.937 * hpY;
+      hpX = a;
+      a = hpY;
+
+      // AGC
+      const ab = a < 0 ? -a : a;
+      if (ab > env) env += (ab - env) * 0.02;
+      else env += (ab - env) * 0.0006;
+      const gTarget = Math.min(150, Math.max(0.02, 0.3 / (env > 1e-5 ? env : 1e-5)));
+      gain += (gTarget - gain) * 0.004;
+
+      // squelch gate
+      const want = sqP > sqThresh ? 1 : 0;
+      gate += (want - gate) * 0.08;
+
+      a32[j] = (agcOn ? a * gain : a * 4) * gate;
+    }
+
+    this.p2 = p2;
+    this.hpX = hpX; this.hpY = hpY;
+    this.env = env; this.gain = gain;
+    this.sqP = sqP; this.gate = gate;
+    this.fmI = fmI; this.fmQ = fmQ;
+
+    // ---- reconstruct audio to Fs ----
+    let o = 0;
+    let prev = this.lastAudio;
+    const bqB0 = this.bqB0, bqB1 = this.bqB1, bqB2 = this.bqB2;
+    const bqA1 = this.bqA1, bqA2 = this.bqA2;
+    let x1 = this.bqX1, x2 = this.bqX2, y1 = this.bqY1, y2 = this.bqY2;
+    const vol = this.volume * this.volume * 2.2;
+
+    for (let j = 0; j < w; j++) {
+      const cur = a32[j];
+      for (let k = 1; k <= DEC; k++) {
+        const t = k / DEC;
+        const s = prev + (cur - prev) * t;
+        const y = bqB0 * s + bqB1 * x1 + bqB2 * x2 - bqA1 * y1 - bqA2 * y2;
+        x2 = x1; x1 = s; y2 = y1; y1 = y;
+        let v = y * vol;
+        if (v > 1) v = 1; else if (v < -1) v = -1;
+        out[o++] = v;
+      }
+      prev = cur;
+    }
+    while (o < n) out[o++] = 0;
+
+    this.lastAudio = prev;
+    this.bqX1 = x1; this.bqX2 = x2; this.bqY1 = y1; this.bqY2 = y2;
+
+    return true;
+  }
+}
+
+registerProcessor('radio-processor', RadioProcessor);

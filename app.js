@@ -1,0 +1,630 @@
+(() => {
+  'use strict';
+
+  // ------------------------------------------------------------------ band plan
+
+  // Each band carries a set of stations the simulated ether is populated with.
+  // f = Hz, k = emission, a = peak amplitude, call = callsign (CW keying / voice
+  // identity), wpm = CW speed.
+  const BANDS = [
+    {
+      id: '80m', name: '80m', lo: 3500000, hi: 4000000,
+      def: { f: 3725000, mode: 'LSB' },
+      stations: [
+        { f: 3505000, k: 'CW', a: 0.30, call: 'W1AW', wpm: 18 },
+        { f: 3539000, k: 'CW', a: 0.05, call: 'K4XYZ', wpm: 24 },
+        { f: 3560000, k: 'CW', a: 0.12, call: 'N2ABC', wpm: 15 },
+        { f: 3573000, k: 'FT8', a: 0.10 },
+        { f: 3610000, k: 'LSB', a: 0.12, call: 'W8NET' },
+        { f: 3725000, k: 'LSB', a: 0.15, call: 'KD8QSO' },
+        { f: 3840000, k: 'AM', a: 0.09, call: 'W3AM' },
+      ],
+    },
+    {
+      id: '40m', name: '40m', lo: 7000000, hi: 7300000,
+      def: { f: 7185000, mode: 'LSB' },
+      stations: [
+        { f: 7004000, k: 'CW', a: 0.30, call: 'W1AW', wpm: 18 },
+        { f: 7014000, k: 'CW', a: 0.06, call: 'G3ABC', wpm: 26 },
+        { f: 7074000, k: 'FT8', a: 0.12 },
+        { f: 7185000, k: 'LSB', a: 0.15, call: 'W6XYZ' },
+        { f: 7230000, k: 'LSB', a: 0.07, call: 'VE3QRP' },
+        { f: 7290000, k: 'AM', a: 0.08, call: 'W7AM' },
+      ],
+    },
+    {
+      id: '20m', name: '20m', lo: 14000000, hi: 14350000,
+      def: { f: 14195000, mode: 'USB' },
+      stations: [
+        { f: 14020000, k: 'CW', a: 0.25, call: 'W1AW', wpm: 20 },
+        { f: 14074000, k: 'FT8', a: 0.12 },
+        { f: 14100000, k: 'CW', a: 0.04, call: 'NCDXF', wpm: 22 },
+        { f: 14195000, k: 'USB', a: 0.15, call: 'K1DX' },
+        { f: 14230000, k: 'USB', a: 0.06, call: 'G4XYZ' },
+        { f: 14313000, k: 'USB', a: 0.11, call: 'JA1ABC' },
+      ],
+    },
+    {
+      id: '15m', name: '15m', lo: 21000000, hi: 21450000,
+      def: { f: 21285000, mode: 'USB' },
+      stations: [
+        { f: 21025000, k: 'CW', a: 0.22, call: 'W1AW', wpm: 20 },
+        { f: 21074000, k: 'FT8', a: 0.10 },
+        { f: 21150000, k: 'AM', a: 0.07, call: 'W5AM' },
+        { f: 21285000, k: 'USB', a: 0.13, call: 'PY2ABC' },
+        { f: 21320000, k: 'USB', a: 0.06, call: 'VK3XYZ' },
+      ],
+    },
+    {
+      id: '10m', name: '10m', lo: 28000000, hi: 29700000,
+      def: { f: 28400000, mode: 'USB' },
+      stations: [
+        { f: 28025000, k: 'CW', a: 0.20, call: 'W1AW', wpm: 20 },
+        { f: 28074000, k: 'FT8', a: 0.10 },
+        { f: 28400000, k: 'USB', a: 0.13, call: 'KB1QSO' },
+        { f: 29600000, k: 'FM', a: 0.15, call: 'SIMPLEX' },
+        { f: 29620000, k: 'FM', a: 0.09, call: 'REPEATER' },
+      ],
+    },
+    {
+      id: '2m', name: '2m', lo: 144000000, hi: 148000000,
+      def: { f: 146520000, mode: 'FM' },
+      stations: [
+        { f: 144390000, k: 'FT8', a: 0.10 },
+        { f: 145500000, k: 'FM', a: 0.10, call: 'CQ' },
+        { f: 146520000, k: 'FM', a: 0.15, call: 'SIMPLEX' },
+        { f: 147060000, k: 'FM', a: 0.12, call: 'W9RPT' },
+      ],
+    },
+  ];
+
+  const MODES = ['LSB', 'USB', 'CW', 'AM', 'FM'];
+  const STEPS = [10, 100, 1000, 10000];
+
+  function defaultBw(mode) {
+    switch (mode) {
+      case 'CW': return 300;
+      case 'AM': return 6000;
+      case 'FM': return 6000;
+      default: return 2400;
+    }
+  }
+  function bwRange(mode) {
+    switch (mode) {
+      case 'CW': return [100, 1000];
+      case 'AM': return [3000, 8000];
+      case 'FM': return [3000, 8000];
+      default: return [1200, 3000];
+    }
+  }
+
+  // ------------------------------------------------------------------ state
+
+  const S = {
+    bandIdx: 1,
+    dial: 7185000,
+    fc: 7185000,
+    mode: 'LSB',
+    bw: 2400,
+    volume: 0.6,
+    squelch: 0,
+    stepIdx: 2,
+    powered: false,
+    span: 48000,
+  };
+  S.dial = BANDS[S.bandIdx].def.f;
+  S.fc = S.dial;
+
+  // ------------------------------------------------------------------ dom
+
+  const $ = (id) => document.getElementById(id);
+  const elBands = $('bands');
+  const elModes = $('modes');
+  const elFreq = $('freqDigits');
+  const elBandName = $('bandName');
+  const elModeName = $('modeName');
+  const elBwName = $('bwName');
+  const elMeterFill = $('smeterFill');
+  const elMeterText = $('smeterText');
+  const elPower = $('power');
+  const elOverlay = $('offOverlay');
+  const elScope = $('scope');
+  const elPan = $('pan');
+  const elFall = $('fall');
+  const elVol = $('vol');
+  const elSql = $('sql');
+  const elBw = $('bw');
+  const elStepSel = $('stepSel');
+  const elEntry = $('entry');
+  const elEntryInput = $('entryInput');
+
+  const panCtx = elPan.getContext('2d');
+  const fallCtx = elFall.getContext('2d');
+
+  // ------------------------------------------------------------------ audio
+
+  let ctx = null;
+  let node = null;
+
+  function post(msg) {
+    if (node) node.port.postMessage(msg);
+  }
+
+  async function powerOn() {
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) throw new Error('Web Audio is not available in this browser');
+        ctx = new AC({ latencyHint: 'interactive' });
+        if (!ctx.audioWorklet) throw new Error('AudioWorklet needs iOS 14.5+ / a modern browser');
+        await ctx.audioWorklet.addModule('worklet.js');
+        node = new AudioWorkletNode(ctx, 'radio-processor', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        node.port.onmessage = onFrame;
+        node.connect(ctx.destination);
+        S.span = ctx.sampleRate || 48000;
+        resize();
+      }
+      await ctx.resume();
+      S.powered = true;
+      post({ type: 'power', on: true });
+      syncAll();
+      elOverlay.classList.add('hidden');
+      elPower.classList.add('on');
+    } catch (err) {
+      const p = elOverlay.querySelector('p');
+      if (p) p.textContent = String(err.message || err);
+    }
+  }
+
+  async function powerOff() {
+    S.powered = false;
+    post({ type: 'power', on: false });
+    if (ctx) {
+      try { await ctx.suspend(); } catch (e) { /* ignore */ }
+    }
+    elOverlay.classList.remove('hidden');
+    elPower.classList.remove('on');
+  }
+
+  function syncAll() {
+    const b = BANDS[S.bandIdx];
+    post({ type: 'stations', list: b.stations });
+    post({ type: 'bw', bw: S.bw });
+    post({ type: 'mode', mode: S.mode });
+    post({ type: 'fc', fc: S.fc });
+    post({ type: 'tune', dial: S.dial });
+    post({ type: 'volume', volume: S.volume });
+    post({ type: 'squelch', thresh: squelchThresh() });
+  }
+
+  function squelchThresh() {
+    if (S.squelch <= 0) return 0;
+    return Math.pow(10, (-75 + 0.7 * S.squelch) / 10);
+  }
+
+  // ------------------------------------------------------------------ display
+
+  function formatHz(f) {
+    return String(Math.round(f)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+  function formatMHz(f) {
+    return (f / 1e6).toFixed(3);
+  }
+
+  function renderReadout() {
+    elFreq.textContent = formatHz(S.dial);
+    const b = BANDS[S.bandIdx];
+    elBandName.textContent = b.name;
+    elModeName.textContent = S.mode;
+    elBwName.textContent = S.bw >= 1000 ? (S.bw / 1000).toFixed(1) + 'k' : S.bw + ' Hz';
+  }
+
+  function buildChips() {
+    elBands.innerHTML = '';
+    BANDS.forEach((b, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'chip' + (i === S.bandIdx ? ' active' : '');
+      btn.textContent = b.name;
+      btn.addEventListener('click', () => selectBand(i));
+      elBands.appendChild(btn);
+    });
+
+    elModes.innerHTML = '';
+    MODES.forEach((m) => {
+      const btn = document.createElement('button');
+      btn.className = 'chip' + (m === S.mode ? ' active' : '');
+      btn.textContent = m;
+      btn.dataset.mode = m;
+      btn.addEventListener('click', () => selectMode(m));
+      elModes.appendChild(btn);
+    });
+  }
+
+  function refreshChips() {
+    Array.from(elBands.children).forEach((c, i) => c.classList.toggle('active', i === S.bandIdx));
+    Array.from(elModes.children).forEach((c) => c.classList.toggle('active', c.dataset.mode === S.mode));
+  }
+
+  function selectBand(i) {
+    const b = BANDS[i];
+    S.bandIdx = i;
+    S.dial = b.def.f;
+    S.fc = b.def.f;
+    S.mode = b.def.mode;
+    S.bw = defaultBw(S.mode);
+    syncAll();
+    refreshChips();
+    syncBwSlider();
+    renderReadout();
+    needDraw = true;
+  }
+
+  function selectMode(m) {
+    S.mode = m;
+    S.bw = defaultBw(m);
+    post({ type: 'bw', bw: S.bw });
+    post({ type: 'mode', mode: m });
+    refreshChips();
+    syncBwSlider();
+    renderReadout();
+  }
+
+  function syncBwSlider() {
+    const [lo, hi] = bwRange(S.mode);
+    elBw.min = String(lo);
+    elBw.max = String(hi);
+    elBw.value = String(S.bw);
+  }
+
+  function setDial(f) {
+    const b = BANDS[S.bandIdx];
+    f = Math.round(Math.max(b.lo, Math.min(b.hi, f)));
+    S.dial = f;
+    if (Math.abs(f - S.fc) > S.span * 0.42) {
+      S.fc = f;
+      post({ type: 'fc', fc: f });
+    }
+    post({ type: 'tune', dial: f });
+    renderReadout();
+    needDraw = true;
+  }
+
+  // ------------------------------------------------------------------ canvases
+
+  let panW = 0, panH = 0, panDpr = 1;
+  let fallW = 0, fallH = 0, fallImg = null;
+
+  function resize() {
+    panDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = elPan.clientWidth;
+    const ph = elPan.clientHeight;
+    if (pw && ph) {
+      panW = pw;
+      panH = ph;
+      elPan.width = Math.round(pw * panDpr);
+      elPan.height = Math.round(ph * panDpr);
+      panCtx.setTransform(panDpr, 0, 0, panDpr, 0, 0);
+    }
+
+    const fw = elFall.clientWidth;
+    const fh = elFall.clientHeight;
+    if (fw && fh && (fw !== fallW || fh !== fallH)) {
+      fallW = fw;
+      fallH = fh;
+      elFall.width = fw;
+      elFall.height = fh;
+      fallImg = fallCtx.createImageData(fw, fh);
+      const d = fallImg.data;
+      for (let i = 3; i < d.length; i += 4) d[i] = 255;
+      fallCtx.putImageData(fallImg, 0, 0);
+    }
+    needDraw = true;
+  }
+
+  // waterfall colour map
+  const LUT = (() => {
+    const stops = [
+      [0.00, [0, 0, 4]],
+      [0.18, [0, 0, 62]],
+      [0.34, [0, 44, 132]],
+      [0.50, [0, 132, 190]],
+      [0.66, [64, 214, 190]],
+      [0.80, [226, 236, 122]],
+      [0.90, [255, 172, 52]],
+      [1.00, [255, 255, 255]],
+    ];
+    const lut = new Uint8Array(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      let a = stops[0], b = stops[stops.length - 1];
+      for (let k = 0; k < stops.length - 1; k++) {
+        if (t >= stops[k][0] && t <= stops[k + 1][0]) { a = stops[k]; b = stops[k + 1]; break; }
+      }
+      const f = (t - a[0]) / Math.max(1e-6, b[0] - a[0]);
+      lut[i * 3] = a[1][0] + (b[1][0] - a[1][0]) * f;
+      lut[i * 3 + 1] = a[1][1] + (b[1][1] - a[1][1]) * f;
+      lut[i * 3 + 2] = a[1][2] + (b[1][2] - a[1][2]) * f;
+    }
+    return lut;
+  })();
+
+  const DB_MIN = -92;
+  const DB_MAX = -24;
+
+  let latestSpec = null;
+  let smooth = new Float32Array(1024).fill(DB_MIN);
+  let meterS = 0;
+  let needDraw = true;
+
+  function onFrame(m) {
+    if (m.type !== 'frame') return;
+    latestSpec = m.spec;
+    meterS = m.s;
+    updateMeter(m.s);
+    needDraw = true;
+  }
+
+  function updateMeter(s) {
+    const frac = s <= 9 ? Math.max(0, s) / 9 * 0.6 : Math.min(1, 0.6 + ((s - 9) / 18) * 0.4);
+    elMeterFill.style.width = (frac * 100).toFixed(1) + '%';
+    let txt;
+    if (s < 0.5) txt = 'S 0';
+    else if (s < 9.5) txt = 'S ' + Math.max(1, Math.round(s));
+    else txt = 'S9+' + Math.max(0, Math.round((s - 9) * 6));
+    elMeterText.textContent = txt;
+  }
+
+  function niceStep(x) {
+    const cand = [1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000];
+    for (let i = 0; i < cand.length; i++) if (cand[i] >= x) return cand[i];
+    return cand[cand.length - 1];
+  }
+
+  function draw() {
+    needDraw = false;
+    if (!panW || !panH) return;
+
+    const spec = latestSpec;
+    const N = smooth.length;
+    if (spec) {
+      for (let i = 0; i < N; i++) {
+        const v = spec[i];
+        smooth[i] = v > smooth[i] ? smooth[i] + (v - smooth[i]) * 0.7 : smooth[i] + (v - smooth[i]) * 0.22;
+      }
+    }
+
+    // ---- panadapter ----
+    panCtx.clearRect(0, 0, panW, panH);
+    panCtx.fillStyle = '#04070b';
+    panCtx.fillRect(0, 0, panW, panH);
+
+    // frequency grid + labels
+    const span = S.span;
+    const tick = niceStep(span / 5);
+    const fcStart = S.fc - span / 2;
+    panCtx.font = '9px ui-monospace, monospace';
+    panCtx.textAlign = 'center';
+    panCtx.textBaseline = 'top';
+    const first = Math.ceil(fcStart / tick) * tick;
+    for (let f = first; f < fcStart + span; f += tick) {
+      const x = ((f - fcStart) / span) * panW;
+      panCtx.strokeStyle = 'rgba(70, 100, 130, 0.22)';
+      panCtx.beginPath();
+      panCtx.moveTo(Math.round(x) + 0.5, 0);
+      panCtx.lineTo(Math.round(x) + 0.5, panH);
+      panCtx.stroke();
+      panCtx.fillStyle = 'rgba(120, 150, 180, 0.65)';
+      panCtx.fillText(formatMHz(f), x, panH - 12);
+    }
+
+    // spectrum curve
+    if (spec) {
+      const grad = panCtx.createLinearGradient(0, 0, 0, panH);
+      grad.addColorStop(0, 'rgba(71, 215, 255, 0.45)');
+      grad.addColorStop(1, 'rgba(71, 215, 255, 0.02)');
+
+      panCtx.beginPath();
+      panCtx.moveTo(0, panH);
+      for (let x = 0; x < panW; x++) {
+        const i0 = Math.floor((x * N) / panW);
+        const i1 = Math.max(i0 + 1, Math.floor(((x + 1) * N) / panW));
+        let m = -200;
+        for (let i = i0; i < i1 && i < N; i++) if (smooth[i] > m) m = smooth[i];
+        const t = Math.max(0, Math.min(1, (m - DB_MIN) / (DB_MAX - DB_MIN)));
+        panCtx.lineTo(x, panH - t * (panH - 16));
+      }
+      panCtx.lineTo(panW, panH);
+      panCtx.closePath();
+      panCtx.fillStyle = grad;
+      panCtx.fill();
+
+      panCtx.beginPath();
+      for (let x = 0; x < panW; x++) {
+        const i0 = Math.floor((x * N) / panW);
+        const i1 = Math.max(i0 + 1, Math.floor(((x + 1) * N) / panW));
+        let m = -200;
+        for (let i = i0; i < i1 && i < N; i++) if (smooth[i] > m) m = smooth[i];
+        const t = Math.max(0, Math.min(1, (m - DB_MIN) / (DB_MAX - DB_MIN)));
+        const y = panH - t * (panH - 16);
+        if (x === 0) panCtx.moveTo(x, y); else panCtx.lineTo(x, y);
+      }
+      panCtx.strokeStyle = '#57dcff';
+      panCtx.lineWidth = 1;
+      panCtx.stroke();
+    }
+
+    // tuning cursor
+    const tuned = S.dial + (S.mode === 'CW' ? 700 : 0);
+    const tx = ((tuned - (S.fc - span / 2)) / span) * panW;
+    if (tx >= -2 && tx <= panW + 2) {
+      panCtx.strokeStyle = '#ffb454';
+      panCtx.lineWidth = 1;
+      panCtx.beginPath();
+      panCtx.moveTo(Math.round(tx) + 0.5, 0);
+      panCtx.lineTo(Math.round(tx) + 0.5, panH);
+      panCtx.stroke();
+      panCtx.fillStyle = '#ffb454';
+      panCtx.beginPath();
+      panCtx.moveTo(tx - 4, panH - 14);
+      panCtx.lineTo(tx + 4, panH - 14);
+      panCtx.lineTo(tx, panH - 7);
+      panCtx.closePath();
+      panCtx.fill();
+    }
+
+    // ---- waterfall ----
+    if (spec && fallW && fallH && fallImg) {
+      const d = fallImg.data;
+      if (fallH > 1) d.copyWithin(fallW * 4, 0, (fallH - 1) * fallW * 4);
+      const scale = 255 / (DB_MAX - DB_MIN);
+      for (let x = 0; x < fallW; x++) {
+        const i0 = Math.floor((x * N) / fallW);
+        const i1 = Math.max(i0 + 1, Math.floor(((x + 1) * N) / fallW));
+        let m = -200;
+        for (let i = i0; i < i1 && i < N; i++) if (smooth[i] > m) m = smooth[i];
+        let v = Math.round((m - DB_MIN) * scale);
+        if (v < 0) v = 0; else if (v > 255) v = 255;
+        const o = x * 4;
+        d[o] = LUT[v * 3];
+        d[o + 1] = LUT[v * 3 + 1];
+        d[o + 2] = LUT[v * 3 + 2];
+        d[o + 3] = 255;
+      }
+      fallCtx.putImageData(fallImg, 0, 0);
+    }
+  }
+
+  function loop() {
+    if (needDraw) draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ------------------------------------------------------------------ input
+
+  let drag = null;
+
+  elScope.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, y: e.clientY, dial: S.dial, moved: false, id: e.pointerId };
+    try { elScope.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+
+  elScope.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) > 6) drag.moved = true;
+    if (drag.moved) {
+      const hzPerPx = S.span / Math.max(1, elPan.clientWidth);
+      setDial(drag.dial - dx * hzPerPx);
+    }
+  });
+
+  function endDrag(e) {
+    if (!drag) return;
+    if (!drag.moved && e.type === 'pointerup') {
+      const r = elPan.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const f = S.fc + (px / r.width - 0.5) * S.span;
+      setDial(f);
+    }
+    drag = null;
+  }
+  elScope.addEventListener('pointerup', endDrag);
+  elScope.addEventListener('pointercancel', endDrag);
+
+  elPower.addEventListener('click', () => {
+    if (S.powered) powerOff(); else powerOn();
+  });
+  $('bigPower').addEventListener('click', powerOn);
+
+  elStepSel.addEventListener('click', () => {
+    S.stepIdx = (S.stepIdx + 1) % STEPS.length;
+    elStepSel.textContent = STEPS[S.stepIdx] >= 1000 ? STEPS[S.stepIdx] / 1000 + 'k' : String(STEPS[S.stepIdx]);
+  });
+  $('stepUp').addEventListener('click', () => setDial(S.dial + STEPS[S.stepIdx]));
+  $('stepDown').addEventListener('click', () => setDial(S.dial - STEPS[S.stepIdx]));
+
+  elVol.addEventListener('input', () => {
+    S.volume = Number(elVol.value) / 100;
+    post({ type: 'volume', volume: S.volume });
+  });
+  elSql.addEventListener('input', () => {
+    S.squelch = Number(elSql.value);
+    post({ type: 'squelch', thresh: squelchThresh() });
+  });
+  elBw.addEventListener('input', () => {
+    S.bw = Number(elBw.value);
+    post({ type: 'bw', bw: S.bw });
+    renderReadout();
+  });
+
+  // ---- frequency entry ----
+
+  function openEntry() {
+    elEntry.classList.remove('hidden');
+    elEntryInput.value = '';
+    elEntryInput.focus();
+  }
+  function closeEntry() {
+    elEntry.classList.add('hidden');
+    elEntryInput.blur();
+  }
+  function submitEntry() {
+    const raw = elEntryInput.value.trim().replace(/,/g, '.');
+    if (!raw) { closeEntry(); return; }
+    const hasDot = raw.indexOf('.') >= 0;
+    const num = parseFloat(raw);
+    if (!isFinite(num) || num <= 0) { closeEntry(); return; }
+    let hz;
+    if (hasDot) hz = num * 1e6;
+    else if (num < 100000) hz = num * 1e3;
+    else hz = num;
+    closeEntry();
+    const idx = BANDS.findIndex((b) => hz >= b.lo && hz <= b.hi);
+    if (idx >= 0 && idx !== S.bandIdx) {
+      S.bandIdx = idx;
+      S.fc = Math.round(hz);
+      S.dial = Math.round(hz);
+      syncAll();
+      refreshChips();
+      renderReadout();
+      needDraw = true;
+    } else {
+      setDial(hz);
+    }
+  }
+
+  $('freqBtn').addEventListener('click', openEntry);
+  $('entryCancel').addEventListener('click', closeEntry);
+  $('entryOk').addEventListener('click', submitEntry);
+  elEntryInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitEntry();
+  });
+
+  // ------------------------------------------------------------------ start
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => resize()).observe(elScope);
+  }
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && S.powered && ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  });
+
+  elStepSel.textContent = STEPS[S.stepIdx] >= 1000 ? STEPS[S.stepIdx] / 1000 + 'k' : String(STEPS[S.stepIdx]);
+  elVol.value = String(Math.round(S.volume * 100));
+
+  buildChips();
+  syncBwSlider();
+  renderReadout();
+  resize();
+  draw();
+  requestAnimationFrame(loop);
+})();

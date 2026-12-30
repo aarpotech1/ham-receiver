@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#070b10">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Ham Receiver</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="brand">HAM<span>RECEIVER</span></div>
+    <button id="power" class="power">POWER</button>
+  </header>
+
+  <nav id="bands" class="chips" aria-label="Band"></nav>
+
+  <section class="readout">
+    <button id="freqBtn" class="freq" aria-label="Enter a frequency">
+      <span id="freqDigits">7.185.000</span>
+      <span class="unit">MHz</span>
+    </button>
+    <div class="readout-side">
+      <div class="smeter">
+        <div class="smeter-bar"><div class="smeter-fill" id="smeterFill"></div></div>
+        <div class="smeter-text" id="smeterText">S --</div>
+      </div>
+      <div class="mode-line"><span id="bandName">40m</span> · <span id="modeName">LSB</span> · <span id="bwName">2.4k</span></div>
+    </div>
+  </section>
+
+  <section id="scope" class="scope">
+    <canvas id="pan"></canvas>
+    <canvas id="fall"></canvas>
+    <div id="offOverlay" class="overlay">
+      <button id="bigPower">TAP TO POWER ON</button>
+      <p>Simulated HF bands · real receiver DSP</p>
+    </div>
+  </section>
+
+  <section class="tune-row">
+    <div id="modes" class="chips grow"></div>
+    <div class="stepper">
+      <button id="stepDown" aria-label="Tune down">−</button>
+      <button id="stepSel" aria-label="Tuning step">1k</button>
+      <button id="stepUp" aria-label="Tune up">+</button>
+    </div>
+  </section>
+
+  <section class="sliders">
+    <label><span>VOL</span><input id="vol" type="range" min="0" max="100" value="60"></label>
+    <label><span>SQL</span><input id="sql" type="range" min="0" max="100" value="0"></label>
+    <label><span>FIL</span><input id="bw" type="range" min="100" max="8000" value="2400"></label>
+  </section>
+
+</div>
+
+<div id="entry" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Go to frequency</div>
+    <input id="entryInput" type="tel" inputmode="decimal" placeholder="7.185" autocomplete="off" spellcheck="false">
+    <div class="modal-hint">MHz (7.185) or kHz (7185) or Hz</div>
+    <div class="modal-actions">
+      <button id="entryCancel">Cancel</button>
+      <button id="entryOk" class="primary">Tune</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
