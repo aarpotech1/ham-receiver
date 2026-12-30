@@ -323,6 +323,11 @@
   const elScanDir = $('scanDir');
   const elScanThr = $('scanThr');
   const elScanThrVal = $('scanThrVal');
+  const elAtimerBtn = $('atimerBtn');
+  const elAtimerModal = $('atimerModal');
+  const elAtimerTime = $('atimerTime');
+  const elAtimerThr = $('atimerThr');
+  const elAtimerInfo = $('atimerInfo');
   const elAlertBtn = $('alertBtn');
   const elAlertThr = $('alertThr');
   const elAlertThrVal = $('alertThrVal');
@@ -2104,6 +2109,136 @@
     updateScanUI();
   });
 
+  // ---- alert timer ----
+  //
+  // One-shot: at the chosen time the activity alert arms on the tuned
+  // frequency with the chosen threshold and a banner confirms it.
+
+  const ATIMER_KEY = 'alertTimer.v1';
+  let atimer = null;       // { at: ms, thr: S value }
+  let atimerTimer = 0;
+  let atimerFiring = false;
+
+  function atimerClock(ms) {
+    const t = new Date(ms);
+    const p = (n) => String(n).padStart(2, '0');
+    return p(t.getHours()) + ':' + p(t.getMinutes());
+  }
+
+  function atimerCountdown(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (h > 0) return h + 'h ' + String(m).padStart(2, '0') + 'm';
+    if (m > 0) return m + 'm ' + String(sec).padStart(2, '0') + 's';
+    return sec + 's';
+  }
+
+  function saveAtimer() {
+    try {
+      if (atimer) localStorage.setItem(ATIMER_KEY, JSON.stringify(atimer));
+      else localStorage.removeItem(ATIMER_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadAtimer() {
+    try {
+      const raw = localStorage.getItem(ATIMER_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (o && isFinite(o.at) && o.at > Date.now() && isFinite(o.thr)) {
+        atimer = { at: o.at, thr: Math.max(1, Math.min(30, Math.round(o.thr))) };
+      }
+    } catch (e) {
+      atimer = null;
+    }
+  }
+
+  function updateAtimerUI() {
+    if (!atimer) {
+      elAtimerBtn.textContent = 'TIMER';
+      elAtimerBtn.classList.remove('timer');
+      return;
+    }
+    const left = atimer.at - Date.now();
+    elAtimerBtn.textContent = '⏰ ' + atimerCountdown(left);
+    elAtimerBtn.classList.add('timer');
+  }
+
+  function atimerTick() {
+    if (!atimer) return;
+    updateAtimerUI();
+    const now = Date.now();
+    if (now >= atimer.at && !atimerFiring) {
+      atimerFiring = true;
+      const job = atimer;
+      atimer = null;
+      saveAtimer();
+      updateAtimerUI();
+      // arm the activity alert with the saved threshold on the tuned frequency
+      alertThr = job.thr;
+      elAlertThr.value = String(alertThr);
+      updateAlertUI();
+      if (scanning) stopScan();
+      if (!S.powered) powerOn().then(armNow).catch(() => { atimerFiring = false; });
+      else armNow();
+      function armNow() {
+        armAlert();
+        atimerFiring = false;
+        // confirmation banner
+        elAlertText.textContent = 'Alert armed on ' + formatHz(S.dial) + ' MHz · S' + alertThr + ' (timer ' + atimerClock(job.at) + ')';
+        elAlertBanner.classList.remove('hidden');
+      }
+    }
+  }
+
+  function armAtimer() {
+    const parts = String(elAtimerTime.value || '').split(':');
+    const hh = parseInt(parts[0], 10);
+    const mm = parseInt(parts[1], 10);
+    let thr = parseFloat(elAtimerThr.value);
+    if (!isFinite(hh) || !isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+      elAtimerInfo.textContent = 'Give a time like 06:30';
+      elAtimerInfo.className = 'src-status err';
+      return;
+    }
+    if (!isFinite(thr)) thr = alertThr;
+    thr = Math.max(1, Math.min(30, Math.round(thr)));
+    elAtimerThr.value = String(thr);
+    const now = new Date();
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+    if (at.getTime() <= Date.now() + 1000) at.setDate(at.getDate() + 1);   // next occurrence
+    atimer = { at: at.getTime(), thr };
+    saveAtimer();
+    updateAtimerUI();
+    elAtimerInfo.textContent = 'Arms the alert at ' + atimerClock(atimer.at) + ' with threshold S' + thr +
+      ', in ' + atimerCountdown(atimer.at - Date.now());
+    elAtimerInfo.className = 'src-status ok';
+    if (!atimerTimer) atimerTimer = setInterval(atimerTick, 500);
+  }
+
+  function cancelAtimer() {
+    atimer = null;
+    atimerFiring = false;
+    saveAtimer();
+    if (atimerTimer) {
+      clearInterval(atimerTimer);
+      atimerTimer = 0;
+    }
+    updateAtimerUI();
+    elAtimerInfo.textContent = 'No alert timer set.';
+    elAtimerInfo.className = 'src-status';
+  }
+
+  elAtimerBtn.addEventListener('click', () => {
+    updateAtimerUI();
+    elAtimerModal.classList.remove('hidden');
+  });
+  $('atimerClose').addEventListener('click', () => elAtimerModal.classList.add('hidden'));
+  $('atimerArm').addEventListener('click', armAtimer);
+  $('atimerCancel').addEventListener('click', cancelAtimer);
+
   // ---- activity alert ----
 
   let alertArmed = false;
@@ -3440,6 +3575,9 @@
   refreshCwHighlight();
   loadSettings();
   updateSettingsUI();
+  loadAtimer();
+  updateAtimerUI();
+  if (atimer) atimerTimer = setInterval(atimerTick, 500);
 
   buildChips();
   syncBwSlider();

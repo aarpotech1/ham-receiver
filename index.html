@@ -129,6 +129,7 @@
       <input id="alertThr" type="range" min="1" max="30" value="9">
       <span id="alertThrVal">S9</span>
     </label>
+    <button id="atimerBtn" class="chip">TIMER</button>
   </section>
 
   <section class="proc-row">
@@ -224,6 +225,29 @@
     <div class="modal-hint">Paste this into another copy's frequency box — it opens straight into the same frequency, mode and filter. It also works as a QR code.</div>
     <div class="modal-actions">
       <button id="shareClose">Done</button>
+    </div>
+  </div>
+</div>
+
+<div id="atimerModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Arm alert on a timer</div>
+    <div class="src-box">
+      <label>Arm at (24 h)
+        <input id="atimerTime" type="time" value="06:00" step="60">
+      </label>
+      <label>Alert threshold
+        <input id="atimerThr" type="tel" inputmode="numeric" value="9">
+      </label>
+      <div id="atimerInfo" class="src-status"></div>
+      <div class="modal-actions">
+        <button id="atimerCancel" class="hidden">Cancel timer</button>
+        <button id="atimerArm" class="primary">Arm</button>
+      </div>
+    </div>
+    <div class="modal-hint">At the chosen time the activity alert arms on the tuned frequency with this threshold, and a banner confirms it.</div>
+    <div class="modal-actions">
+      <button id="atimerClose">Done</button>
     </div>
   </div>
 </div>

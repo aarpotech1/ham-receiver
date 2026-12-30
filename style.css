@@ -318,6 +318,40 @@ header {
   text-overflow: ellipsis;
 }
 
+/* ---------- alert timer ---------- */
+
+#atimerTime, #atimerThr {
+  font-family: var(--mono);
+  font-size: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #04070b;
+  color: var(--text);
+  outline: none;
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#atimerTime:focus, #atimerThr:focus { border-color: var(--amber); }
+#atimerCancel.hidden { display: none; }
+#atimerCancel {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 1px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--red);
+  background: transparent;
+  color: var(--red);
+}
+.alert-row .chip.timer {
+  color: #0a1016;
+  background: #6fb8ff;
+  border-color: #6fb8ff;
+  font-weight: 600;
+}
+
 /* ---------- alert ---------- */
 
 .alert-banner {
