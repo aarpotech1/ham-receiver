@@ -164,6 +164,12 @@
   const elScanDir = $('scanDir');
   const elScanThr = $('scanThr');
   const elScanThrVal = $('scanThrVal');
+  const elAlertBtn = $('alertBtn');
+  const elAlertThr = $('alertThr');
+  const elAlertThrVal = $('alertThrVal');
+  const elAlertBanner = $('alertBanner');
+  const elAlertText = $('alertText');
+  const elFreqBtn = $('freqBtn');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -759,6 +765,7 @@
     latestSpec = m.spec;
     meterS = m.s;
     if (scanning) scanMeter(m.s);
+    if (alertArmed) alertMeter(m.s);
     updateMeter(m.s);
     needDraw = true;
   }
@@ -1086,6 +1093,7 @@
 
   function startScan() {
     if (scanning) return;
+    if (alertArmed) disarmAlert();
     scanning = true;
     scanGoodSince = 0;
     scanNextStep = 0;
@@ -1147,6 +1155,94 @@
   elScanThr.addEventListener('input', () => {
     scanThr = Number(elScanThr.value);
     updateScanUI();
+  });
+
+  // ---- activity alert ----
+
+  let alertArmed = false;
+  let alertThr = 9;
+  let alertAboveSince = 0;
+  let alertFlashTimer = 0;
+
+  function updateAlertUI() {
+    elAlertBtn.classList.toggle('on', alertArmed);
+    elAlertBtn.textContent = alertArmed ? '● ARMED' : 'ALERT';
+    elAlertThrVal.textContent = 'S' + alertThr;
+  }
+
+  function armAlert() {
+    if (alertArmed || scanning) return;
+    alertArmed = true;
+    alertAboveSince = 0;
+    updateAlertUI();
+  }
+
+  function disarmAlert() {
+    alertArmed = false;
+    alertAboveSince = 0;
+    updateAlertUI();
+  }
+
+  // Called on each S-meter frame while armed.
+  function alertMeter(s) {
+    const now = Date.now();
+    if (s >= alertThr) {
+      if (!alertAboveSince) alertAboveSince = now;
+      else if (now - alertAboveSince >= 250) fireAlert();
+    } else {
+      alertAboveSince = 0;
+    }
+  }
+
+  function playChime() {
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(1175, now + 0.14);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.35, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.45);
+    } catch (e) { /* ignore */ }
+  }
+
+  function fireAlert() {
+    const f = S.dial;
+    disarmAlert();
+    playChime();
+
+    elAlertText.textContent = 'Signal on ' + formatHz(f) + ' MHz · S' + alertThr;
+    elAlertBanner.classList.remove('hidden');
+
+    elFreqBtn.classList.remove('flash');
+    void elFreqBtn.offsetWidth;
+    elFreqBtn.classList.add('flash');
+    clearTimeout(alertFlashTimer);
+    alertFlashTimer = setTimeout(() => elFreqBtn.classList.remove('flash'), 2800);
+
+    try {
+      if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+    } catch (e) { /* ignore */ }
+  }
+
+  elAlertBtn.addEventListener('click', () => {
+    if (alertArmed) disarmAlert();
+    else armAlert();
+  });
+  elAlertThr.addEventListener('input', () => {
+    alertThr = Number(elAlertThr.value);
+    updateAlertUI();
+  });
+  $('alertDismiss').addEventListener('click', () => {
+    elAlertBanner.classList.add('hidden');
+    elFreqBtn.classList.remove('flash');
   });
 
   // ---- audio processing: noise reduction and notch ----
@@ -1523,6 +1619,7 @@
   loadMemories();
   updateProcUI();
   updateScanUI();
+  updateAlertUI();
 
   buildChips();
   syncBwSlider();

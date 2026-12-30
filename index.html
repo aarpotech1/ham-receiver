@@ -61,12 +61,25 @@
     </div>
   </section>
 
+  <div id="alertBanner" class="alert-banner hidden">
+    <span id="alertText" class="alert-text"></span>
+    <button id="alertDismiss" class="alert-x">DISMISS</button>
+  </div>
+
   <section class="scan-row">
     <button id="scanBtn" class="chip">SCAN</button>
     <button id="scanDir" class="chip">↑ UP</button>
     <label class="scan-th">THR
       <input id="scanThr" type="range" min="1" max="30" value="8">
       <span id="scanThrVal">S8</span>
+    </label>
+  </section>
+
+  <section class="alert-row">
+    <button id="alertBtn" class="chip">ALERT</button>
+    <label class="alert-th">THR
+      <input id="alertThr" type="range" min="1" max="30" value="9">
+      <span id="alertThrVal">S9</span>
     </label>
   </section>
 
