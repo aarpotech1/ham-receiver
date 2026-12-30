@@ -1,0 +1,17 @@
+{
+  "name": "Ham Receiver",
+  "short_name": "HamRx",
+  "description": "A software-defined HF/VHF ham radio receiver in the browser: spectrum, waterfall, CW decoder, recorder and rtl_tcp dongle support.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#070b10",
+  "theme_color": "#070b10",
+  "lang": "en",
+  "icons": [
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "favicon.png", "sizes": "any", "type": "image/png", "purpose": "any" }
+  ],
+}

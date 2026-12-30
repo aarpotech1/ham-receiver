@@ -3350,4 +3350,11 @@
   resize();
   draw();
   requestAnimationFrame(loop);
+
+  // installable + offline: register the service worker that caches the shell
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* not fatal */ });
+    });
+  }
 })();
