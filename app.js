@@ -265,6 +265,9 @@
   const elGalBtn = $('galBtn');
   const elGalModal = $('galModal');
   const elShotList = $('shotList');
+  const elRstBtn = $('rstBtn');
+  const elRstCopy = $('rstCopy');
+  const elRstOut = $('rstOut');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -1030,6 +1033,7 @@
     meterS = m.s;
     if (scanning) scanMeter(m.s);
     if (alertArmed) alertMeter(m.s);
+    if (rstMeasuring) rstSample(m.s);
     updateMeter(m.s);
     needDraw = true;
   }
@@ -2553,6 +2557,140 @@
     elGalModal.classList.remove('hidden');
   });
   $('galClose').addEventListener('click', () => elGalModal.classList.add('hidden'));
+
+  // ---- RST signal report ----
+
+  const RST_SECS = 4;
+  let rstMeasuring = false;
+  let rstLeft = 0;
+  let rstSum = 0;
+  let rstSumSq = 0;
+  let rstCount = 0;
+  let rstTimer = 0;
+  let rstReport = '';
+
+  function rstStrengthWord(s) {
+    if (s < 1) return 'faint';
+    if (s < 4) return 'fair';
+    if (s < 7) return 'good';
+    if (s < 9) return 'strong';
+    return 'very strong';
+  }
+
+  function rstSample(s) {
+    rstSum += s;
+    rstSumSq += s * s;
+    rstCount++;
+  }
+
+  function finishRst() {
+    if (!rstMeasuring) return;
+    rstMeasuring = false;
+    clearInterval(rstTimer);
+    rstTimer = 0;
+    elRstBtn.textContent = 'MEASURE';
+    elRstBtn.classList.remove('busy');
+    if (!rstCount) {
+      elRstOut.className = 'rst-out';
+      elRstOut.textContent = 'No S-meter readings came in — check the receiver is powered.';
+      rstReport = '';
+      return;
+    }
+    const mean = rstSum / rstCount;
+    const variance = Math.max(0, rstSumSq / rstCount - mean * mean);
+    const spread = Math.sqrt(variance);
+
+    // strength: old RST scale 1..5 maps to S units
+    const S = Math.max(0, Math.min(9, Math.round(mean)));
+    let stg;
+    if (S <= 0) stg = 1;
+    else if (S <= 3) stg = 2;
+    else if (S <= 6) stg = 3;
+    else if (S <= 8) stg = 4;
+    else stg = 5;
+
+    // readability: a clean, steady signal is easy to read; a weak one with
+    // heavy fast fading is hard, so it follows the mean level and spread
+    let read;
+    if (mean >= 6 && spread < 2) read = 5;
+    else if (mean >= 4 && spread < 3) read = 4;
+    else if (mean >= 2) read = 3;
+    else if (mean >= 0.8) read = 2;
+    else read = 1;
+
+    const isCw = S.mode === 'CW' || S.mode === 'LSB' || S.mode === 'USB';
+    let tone;
+    if (S.mode === 'CW') {
+      // a clean steady note reads T9; fading worsens the note
+      tone = spread < 1.2 ? 9 : spread < 2.5 ? 8 : spread < 4 ? 7 : 6;
+    }
+
+    const rst = isCw
+      ? (S.mode === 'CW' ? String(read) + stg + tone : String(read) + stg)
+      : String(read) + stg;
+    const strengthTxt = stg === 5 || S >= 9 ? 'S' + Math.max(0, Math.round(mean)) : 'S' + S;
+
+    rstReport = formatMHz(S.dial) + ' MHz ' + S.mode + ' — RST ' + rst +
+      ' (' + strengthTxt + ', ' + rstStrengthWord(S) + ', ' + (spread < 1.5 ? 'steady' : spread < 3 ? 'slight fade' : 'fading') + ')';
+
+    elRstOut.className = 'rst-out ready';
+    elRstOut.innerHTML = '';
+    const big = document.createElement('span');
+    big.className = 'rst-big';
+    big.textContent = 'RST ' + rst;
+    elRstOut.appendChild(big);
+    elRstOut.appendChild(document.createTextNode(
+      '  ' + strengthTxt + ' · ' + rstStrengthWord(S) + ' · ' + (spread < 1.5 ? 'steady' : spread < 3 ? 'slight fade' : 'fading')
+    ));
+  }
+
+  async function startRst() {
+    if (rstMeasuring) {
+      finishRst();
+      return;
+    }
+    if (!S.powered) await powerOn();
+    rstMeasuring = true;
+    rstSum = 0;
+    rstSumSq = 0;
+    rstCount = 0;
+    rstLeft = RST_SECS * 1000;
+    rstReport = '';
+    elRstOut.className = 'rst-out';
+    elRstOut.textContent = 'Measuring… hold the signal';
+    elRstBtn.classList.add('busy');
+    elRstBtn.textContent = '■ ' + RST_SECS + 's';
+    clearInterval(rstTimer);
+    rstTimer = setInterval(() => {
+      rstLeft -= 250;
+      if (rstLeft <= 0) finishRst();
+      else elRstBtn.textContent = '■ ' + Math.max(0, Math.ceil(rstLeft / 1000)) + 's';
+    }, 250);
+  }
+
+  elRstBtn.addEventListener('click', () => { startRst(); });
+  elRstCopy.addEventListener('click', async () => {
+    if (!rstReport) return;
+    const btn = elRstCopy;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(rstReport);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = rstReport;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      btn.textContent = 'COPIED';
+    } catch (e) {
+      btn.textContent = 'FAILED';
+    }
+    setTimeout(() => { btn.textContent = 'COPY'; }, 1200);
+  });
 
   // ---- share ----
 

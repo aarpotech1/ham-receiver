@@ -474,6 +474,29 @@ header {
   text-align: right;
 }
 
+/* ---------- RST report ---------- */
+
+.rst-panel {
+  margin: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rst-out {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--dim);
+  line-height: 1.4;
+  word-break: break-word;
+}
+.rst-out.ready { color: var(--text); }
+.rst-out .rst-big { color: var(--amber); font-size: 15px; letter-spacing: 1.5px; }
+
 /* ---------- call log ---------- */
 
 .log-panel {
