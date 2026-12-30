@@ -233,6 +233,15 @@
   const elAlertBanner = $('alertBanner');
   const elAlertText = $('alertText');
   const elFreqBtn = $('freqBtn');
+  const elDsgOpen = $('dsgOpen');
+  const elDsgModal = $('dsgModal');
+  const elDsgGainAuto = $('dsgGainAuto');
+  const elDsgGainMan = $('dsgGainMan');
+  const elDsgGain = $('dsgGain');
+  const elDsgGainVal = $('dsgGainVal');
+  const elDsgPpm = $('dsgPpm');
+  const elDsgBias = $('dsgBias');
+  const elDsgStatus = $('dsgStatus');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -370,6 +379,7 @@
     elSourceBtn.classList.toggle('live', live);
     elRtlConnect.textContent = live ? 'Disconnect' : 'Connect';
     elRtlConnect.classList.toggle('on', live);
+    elDsgOpen.classList.toggle('hidden', !live);
   }
 
   function connectRtl() {
@@ -416,9 +426,11 @@
       setStatus('Connected — ' + (liveK * S.span) + ' Hz', 'ok');
       sendCmd(0x02, liveK * S.span);   // sample rate
       sendCmd(0x03, 0);                // automatic gain
+      applyDongleSettings();            // gain / ppm / bias-T from the sheet
       sendCmd(0x01, Math.max(0, Math.round(S.fc)));  // centre frequency
       S.source = 'rtl';
       refreshSourceUI();
+      updateDsgUI();
       applySource();
     };
 
@@ -448,6 +460,7 @@
       const wasLive = S.source === 'rtl';
       S.source = 'sim';
       refreshSourceUI();
+      updateDsgUI();
       if (node) applySource();
       setStatus(errMsg || (wasLive ? 'Disconnected — back to the simulated band'
         : 'Connection closed before rtl_tcp answered'), errMsg ? 'err' : '');
@@ -462,9 +475,111 @@
     }
     S.source = 'sim';
     refreshSourceUI();
+    updateDsgUI();
     if (node) applySource();
     setStatus('Using the simulated band', '');
   }
+
+  // ------------------------------------------------------------------ dongle settings
+
+  // Remembered rtl_tcp settings. Gain is in tenths of a dB, ppm an integer,
+  // biasT a boolean; they are replayed to the dongle on every connect.
+  const DSG_KEY = 'rtlSettings.v1';
+  const dongle = { gainAuto: true, gainTenths: 297, ppm: 0, biasT: false };
+
+  function loadDongleSettings() {
+    try {
+      const raw = localStorage.getItem(DSG_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (o && typeof o === 'object') {
+        if (typeof o.gainAuto === 'boolean') dongle.gainAuto = o.gainAuto;
+        if (isFinite(o.gainTenths)) dongle.gainTenths = Math.max(0, Math.min(495, Math.round(o.gainTenths)));
+        if (isFinite(o.ppm)) dongle.ppm = Math.max(-999, Math.min(999, Math.round(o.ppm)));
+        if (typeof o.biasT === 'boolean') dongle.biasT = o.biasT;
+      }
+    } catch (e) { /* storage may be off */ }
+  }
+
+  function saveDongleSettings() {
+    try {
+      localStorage.setItem(DSG_KEY, JSON.stringify(dongle));
+    } catch (e) { /* ignore */ }
+  }
+
+  function updateDsgUI() {
+    elDsgGainAuto.classList.toggle('active', dongle.gainAuto);
+    elDsgGainMan.classList.toggle('active', !dongle.gainAuto);
+    elDsgGain.value = String(dongle.gainTenths);
+    elDsgGainVal.textContent = (dongle.gainTenths / 10).toFixed(1);
+    elDsgGain.disabled = dongle.gainAuto;
+    elDsgGain.closest('.dsg-slider').classList.toggle('dimmed', dongle.gainAuto);
+    if (elDsgPpm.value !== String(dongle.ppm)) elDsgPpm.value = String(dongle.ppm);
+    elDsgBias.textContent = dongle.biasT ? 'ON' : 'OFF';
+    elDsgBias.classList.toggle('on', dongle.biasT);
+    elDsgOpen.classList.toggle('hidden', S.source !== 'rtl');
+    if (S.source === 'rtl') {
+      elDsgStatus.textContent = 'Connected — settings apply to the dongle immediately';
+      elDsgStatus.className = 'src-status ok';
+    } else {
+      elDsgStatus.textContent = 'Not connected';
+      elDsgStatus.className = 'src-status';
+    }
+  }
+
+  // Send every current setting to the dongle (called on connect).
+  function applyDongleSettings() {
+    sendCmd(0x03, dongle.gainAuto ? 0 : 1);          // gain mode
+    if (!dongle.gainAuto) sendCmd(0x04, dongle.gainTenths);  // tuner gain, 0.1 dB units
+    sendCmd(0x05, dongle.ppm);                        // frequency correction
+    sendCmd(0x0e, dongle.biasT ? 1 : 0);              // bias tee
+  }
+
+  elDsgOpen.addEventListener('click', () => {
+    updateDsgUI();
+    elDsgModal.classList.remove('hidden');
+  });
+  $('dsgClose').addEventListener('click', () => elDsgModal.classList.add('hidden'));
+
+  elDsgGainAuto.addEventListener('click', () => {
+    dongle.gainAuto = true;
+    saveDongleSettings();
+    updateDsgUI();
+    sendCmd(0x03, 0);
+  });
+  elDsgGainMan.addEventListener('click', () => {
+    dongle.gainAuto = false;
+    saveDongleSettings();
+    updateDsgUI();
+    sendCmd(0x03, 1);
+    sendCmd(0x04, dongle.gainTenths);
+  });
+  elDsgGain.addEventListener('input', () => {
+    dongle.gainTenths = Number(elDsgGain.value);
+    saveDongleSettings();
+    updateDsgUI();
+    if (!dongle.gainAuto) sendCmd(0x04, dongle.gainTenths);
+  });
+
+  function setPpm(v) {
+    if (!isFinite(v)) v = 0;
+    dongle.ppm = Math.max(-999, Math.min(999, Math.round(v)));
+    saveDongleSettings();
+    updateDsgUI();
+    sendCmd(0x05, dongle.ppm);
+  }
+  elDsgPpm.addEventListener('change', () => {
+    setPpm(parseFloat(elDsgPpm.value));
+  });
+  $('dsgPpmDown').addEventListener('click', () => setPpm(dongle.ppm - 1));
+  $('dsgPpmUp').addEventListener('click', () => setPpm(dongle.ppm + 1));
+
+  elDsgBias.addEventListener('click', () => {
+    dongle.biasT = !dongle.biasT;
+    saveDongleSettings();
+    updateDsgUI();
+    sendCmd(0x0e, dongle.biasT ? 1 : 0);
+  });
 
   // ------------------------------------------------------------------ memories
 
@@ -1737,6 +1852,8 @@
   } catch (e) { /* storage may be off */ }
   refreshSourceUI();
   loadMemories();
+  loadDongleSettings();
+  updateDsgUI();
   updateProcUI();
   updateScanUI();
   updateAlertUI();

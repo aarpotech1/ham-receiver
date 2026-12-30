@@ -729,6 +729,68 @@ input[type="range"]::-moz-range-thumb {
 .src-status.err { color: var(--red); }
 .src-status.ok { color: #4fd07a; }
 
+/* ---------- dongle settings ---------- */
+
+.dsg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dsg-label {
+  flex: 0 0 auto;
+  width: 62px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+.dsg-row .chip {
+  flex: 1 1 auto;
+  text-align: center;
+  padding: 7px 8px;
+}
+#dsgPpm {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 15px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #04070b;
+  color: var(--text);
+  outline: none;
+  text-align: center;
+}
+#dsgPpm:focus { border-color: var(--amber); }
+.dsg-row .chip.small {
+  flex: 0 0 auto;
+  width: 36px;
+}
+.dsg-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--dim);
+}
+.dsg-slider input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dsg-slider input:disabled { opacity: 0.4; }
+.dsg-slider span:last-child {
+  flex: 0 0 auto;
+  min-width: 44px;
+  text-align: right;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
+.dsg-slider.dimmed { opacity: 0.45; }
+
 /* ---------- memories ---------- */
 
 .mem-save {

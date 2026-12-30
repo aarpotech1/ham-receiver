@@ -136,6 +136,32 @@
   </div>
 </div>
 
+<div id="dsgModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Dongle settings</div>
+    <div class="dsg-row">
+      <span class="dsg-label">Gain</span>
+      <button id="dsgGainAuto" class="chip active">AUTO</button>
+      <button id="dsgGainMan" class="chip">MANUAL</button>
+    </div>
+    <label class="dsg-slider"><span>dB</span><input id="dsgGain" type="range" min="0" max="495" value="297"><span id="dsgGainVal">29.7</span></label>
+    <div class="dsg-row">
+      <span class="dsg-label">PPM</span>
+      <input id="dsgPpm" type="tel" inputmode="numeric" value="0">
+      <button id="dsgPpmDown" class="chip small">−</button>
+      <button id="dsgPpmUp" class="chip small">+</button>
+    </div>
+    <div class="dsg-row">
+      <span class="dsg-label">Bias-T</span>
+      <button id="dsgBias" class="chip">OFF</button>
+    </div>
+    <div id="dsgStatus" class="src-status"></div>
+    <div class="modal-actions">
+      <button id="dsgClose">Done</button>
+    </div>
+  </div>
+</div>
+
 <div id="srcModal" class="modal hidden">
   <div class="modal-card">
     <div class="modal-title">Signal source</div>
@@ -149,6 +175,7 @@
       <div class="modal-hint">Needs a WebSocket bridge in front of rtl_tcp, e.g. <code>websockify 1234 localhost:1234</code>. On an https page use a <code>wss://</code> bridge.</div>
       <button id="rtlConnect" class="primary">Connect</button>
       <div id="rtlStatus" class="src-status">Not connected</div>
+      <button id="dsgOpen" class="chip hidden">Dongle settings…</button>
     </div>
     <div class="modal-actions">
       <button id="srcClose">Done</button>
