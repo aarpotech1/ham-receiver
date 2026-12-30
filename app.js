@@ -250,6 +250,7 @@
   const elEthNoiseVal = $('ethNoiseVal');
   const elEthSigVal = $('ethSigVal');
   const elEthGainVal = $('ethGainVal');
+  const elEthPpm = $('ethPpm');
   const elKnob = $('knob');
   const elKnobPos = $('knobPos');
   const elLogCapBtn = $('logCapBtn');
@@ -504,7 +505,7 @@
 
   // Simulated-source front end: band noise, station strength and gain before
   // the demodulator. Sliders are 0..100 with 50 as unity.
-  const ether = { noise: 1, sig: 1, gain: 1 };
+  const ether = { noise: 1, sig: 1, gain: 1, ppm: 0 };
 
   function sliderToScale(v) {
     return Math.pow(v / 50, 2);      // 0 -> 0, 50 -> 1x, 100 -> 4x
@@ -516,6 +517,7 @@
 
   function pushEther() {
     post({ type: 'ether', noise: ether.noise, sig: ether.sig, gain: ether.gain });
+    post({ type: 'crystal', ppm: ether.ppm });
   }
 
   function updateEtherUI() {
@@ -525,6 +527,7 @@
     elEthNoiseVal.textContent = fmtScale(ether.noise);
     elEthSigVal.textContent = fmtScale(ether.sig);
     elEthGainVal.textContent = fmtScale(ether.gain);
+    if (elEthPpm.value !== String(ether.ppm)) elEthPpm.value = String(ether.ppm);
     elEtherBox.classList.toggle('hidden', S.source !== 'sim');
   }
 
@@ -538,6 +541,16 @@
   elEthNoise.addEventListener('input', onEtherInput);
   elEthSig.addEventListener('input', onEtherInput);
   elEthGain.addEventListener('input', onEtherInput);
+
+  function setCrystalPpm(v) {
+    if (!isFinite(v)) v = 0;
+    ether.ppm = Math.max(-50, Math.min(50, Math.round(v)));
+    updateEtherUI();
+    post({ type: 'crystal', ppm: ether.ppm });
+  }
+  elEthPpm.addEventListener('change', () => setCrystalPpm(parseFloat(elEthPpm.value)));
+  $('ethPpmDown').addEventListener('click', () => setCrystalPpm(ether.ppm - 1));
+  $('ethPpmUp').addEventListener('click', () => setCrystalPpm(ether.ppm + 1));
 
   // ------------------------------------------------------------------ dongle settings
 
@@ -860,7 +873,7 @@
     if (Math.abs(f - S.fc) > S.span * 0.42) {
       S.fc = f;
       post({ type: 'fc', fc: f });
-      tuneDongle();
+      if (S.source === 'rtl') tuneDongle();
     }
     post({ type: 'tune', dial: f });
     renderReadout();

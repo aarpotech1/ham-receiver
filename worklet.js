@@ -225,6 +225,9 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.livePowCount = 0;
     this.livePn = 0;
     this.sqDb = -100;
+    // crystal frequency error of the simulated source, parts per million
+    this.crystalPpm = 0;
+    this.loShift = 0;
 
     // audio processing: notch filter + spectral noise reduction
     this.nchOn = false;
@@ -338,9 +341,7 @@ class RadioProcessor extends AudioWorkletProcessor {
         break;
       case 'fc':
         this.fc = m.fc;
-        for (let i = 0; i < this.stations.length; i++) {
-          this.stations[i].df = this.stations[i].freq - this.fc;
-        }
+        this.applyCrystal();
         break;
       case 'tune':
         this.dial = m.dial;
@@ -398,6 +399,10 @@ class RadioProcessor extends AudioWorkletProcessor {
         if (m.noise != null) this.simNoise = m.noise;
         if (m.sig != null) this.simSig = m.sig;
         if (m.gain != null) this.simGain = m.gain;
+        break;
+      case 'crystal':
+        this.crystalPpm = m.ppm || 0;
+        this.applyCrystal();
         break;
       default:
         break;
@@ -622,6 +627,7 @@ class RadioProcessor extends AudioWorkletProcessor {
 
   setLive(on, k) {
     this.live = !!on;
+    this.applyCrystal();
     if (on) {
       const kk = Math.max(2, Math.round(k));
       this.liveK = kk;
@@ -742,10 +748,24 @@ class RadioProcessor extends AudioWorkletProcessor {
       }
       return st;
     });
+    this.applyCrystal();
+  }
+
+  // Simulated source only: a crystal error shifts the local oscillator by
+  // ppm parts per million, so stations land off their nominal frequency and
+  // the panadapter and tuning readout disagree by that much.
+  applyCrystal() {
+    const lo = this.live ? 0 : this.fc * (this.crystalPpm * 1e-6);
+    for (let i = 0; i < this.stations.length; i++) {
+      this.stations[i].df = this.stations[i].freq - this.fc - lo;
+    }
+    this.loShift = lo;
+    this.updateMixer();
   }
 
   updateMixer() {
-    let f = this.dial - this.fc;
+    // the mixer follows the local oscillator, which carries the crystal error
+    let f = this.dial - (this.fc + (this.live ? 0 : this.loShift));
     if (this.mode === 'CW') f -= CW_PITCH;
     this.mixInc = 2 * Math.PI * f / this.Fs;
   }

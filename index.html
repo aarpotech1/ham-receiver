@@ -211,6 +211,12 @@
       <label class="dsg-slider"><span>NOISE</span><input id="ethNoise" type="range" min="0" max="100" value="50"><span id="ethNoiseVal">1.0×</span></label>
       <label class="dsg-slider"><span>SIGNAL</span><input id="ethSig" type="range" min="0" max="100" value="50"><span id="ethSigVal">1.0×</span></label>
       <label class="dsg-slider"><span>GAIN</span><input id="ethGain" type="range" min="0" max="100" value="50"><span id="ethGainVal">1.0×</span></label>
+      <div class="dsg-row">
+        <span class="dsg-label">PPM</span>
+        <input id="ethPpm" type="tel" inputmode="numeric" value="0">
+        <button id="ethPpmDown" class="chip small">−</button>
+        <button id="ethPpmUp" class="chip small">+</button>
+      </div>
     </div>
     <div class="src-box">
       <label>Host<input id="rtlHost" type="text" inputmode="url" placeholder="192.168.1.20" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
