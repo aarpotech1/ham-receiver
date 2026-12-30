@@ -969,6 +969,47 @@ input[type="range"]::-moz-range-thumb {
 #etherBox.hidden { display: none; }
 #etherBox .dsg-slider span:last-child { min-width: 38px; }
 
+/* ---------- clip playback bar ---------- */
+
+.player {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 12px;
+  padding: 5px 8px;
+  border: 1px solid var(--amber-dim);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.player.hidden { display: none; }
+.pl-btn {
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--amber);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pl-speed { font-size: 11px; letter-spacing: 0.5px; color: var(--cyan); }
+#plSeek {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 16px;
+}
+.pl-time {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+  letter-spacing: 0.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* ---------- wanted calls hotlist ---------- */
 
 #hotInput {

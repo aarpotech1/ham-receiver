@@ -277,6 +277,11 @@
   const elHotModal = $('hotModal');
   const elHotInput = $('hotInput');
   const elHotList = $('hotList');
+  const elPlayer = $('player');
+  const elPlPlay = $('plPlay');
+  const elPlSeek = $('plSeek');
+  const elPlTime = $('plTime');
+  const elPlSpeed = $('plSpeed');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -2487,6 +2492,33 @@
     });
   }
 
+  const SPEEDS = [0.5, 1, 2];
+  let playSpeed = 1;
+  let plSeeking = false;
+
+  function fmtPos(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function playerDuration() {
+    if (player && isFinite(player.duration) && player.duration > 0) return player.duration;
+    const clip = clips[playingIdx];
+    return clip ? clip.dur : 0;
+  }
+
+  function updatePlayerUI() {
+    const active = !!player;
+    elPlayer.classList.toggle('hidden', !active);
+    if (!active) return;
+    const dur = playerDuration();
+    const pos = Math.min(dur, player.currentTime || 0);
+    if (!plSeeking) elPlSeek.value = String(dur > 0 ? Math.round((pos / dur) * 1000) : 0);
+    elPlTime.textContent = fmtPos(pos) + ' / ' + fmtPos(dur);
+    elPlPlay.textContent = player.paused ? '▶' : '❚❚';
+    elPlSpeed.textContent = (playSpeed === 0.5 ? '0.5' : String(playSpeed)) + 'x';
+  }
+
   function playClip(i) {
     if (playingIdx === i) {
       stopPlayback();
@@ -2498,32 +2530,87 @@
     const audio = new Audio(clip.url);
     player = audio;
     playingIdx = i;
+    applyPlaySpeed();
     audio.onended = () => {
       if (player === audio) {
         player = null;
         playingIdx = -1;
       }
       renderClips();
+      updatePlayerUI();
     };
+    audio.onloadedmetadata = updatePlayerUI;
+    audio.ontimeupdate = () => { if (player === audio) updatePlayerUI(); };
     audio.play().catch(() => {
       if (player === audio) {
         player = null;
         playingIdx = -1;
       }
       renderClips();
+      updatePlayerUI();
     });
     renderClips();
+    updatePlayerUI();
+  }
+
+  function applyPlaySpeed() {
+    if (!player) return;
+    try {
+      player.playbackRate = playSpeed;
+      if ('preservesPitch' in player) player.preservesPitch = false;   // keep the tone honest when slowed
+    } catch (e) { /* ignore */ }
   }
 
   function stopPlayback() {
     if (player) {
       try { player.pause(); } catch (e) { /* ignore */ }
       player.onended = null;
+      player.onloadedmetadata = null;
+      player.ontimeupdate = null;
       player = null;
     }
     playingIdx = -1;
     renderClips();
+    updatePlayerUI();
   }
+
+  elPlPlay.addEventListener('click', () => {
+    if (!player) return;
+    if (player.paused) {
+      player.play().catch(() => {});
+    } else {
+      player.pause();
+    }
+    updatePlayerUI();
+  });
+
+  elPlSpeed.addEventListener('click', () => {
+    const idx = SPEEDS.indexOf(playSpeed);
+    playSpeed = SPEEDS[(idx + 1) % SPEEDS.length];
+    applyPlaySpeed();
+    updatePlayerUI();
+  });
+
+  // scrubber: dragging seeks the clip
+  function seekFromSlider() {
+    if (!player) return;
+    const dur = playerDuration();
+    if (!(dur > 0)) return;
+    const frac = Number(elPlSeek.value) / 1000;
+    player.currentTime = Math.max(0, Math.min(dur, frac * dur));
+    elPlTime.textContent = fmtPos(player.currentTime) + ' / ' + fmtPos(dur);
+  }
+  elPlSeek.addEventListener('input', () => {
+    plSeeking = true;
+    seekFromSlider();
+  });
+  elPlSeek.addEventListener('change', () => {
+    plSeeking = false;
+    seekFromSlider();
+  });
+  elPlSeek.addEventListener('pointerup', () => {
+    if (plSeeking) { plSeeking = false; seekFromSlider(); }
+  });
 
   function downloadClip(i) {
     const clip = clips[i];
