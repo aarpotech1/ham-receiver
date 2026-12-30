@@ -151,9 +151,20 @@
   const elMemName = $('memName');
   const elMemWhat = $('memWhat');
   const elMemList = $('memList');
+  const elAudio = $('audio');
+  const elNrBtn = $('nrBtn');
+  const elNchBtn = $('nchBtn');
+  const elNchInfo = $('nchInfo');
 
   const panCtx = elPan.getContext('2d');
+  const audioCtx = elAudio.getContext('2d');
   const fallCtx = elFall.getContext('2d');
+
+  // audio-domain processing state
+  const AUDIO_MAX = 3500;   // Hz shown on the audio strip
+  S.nr = false;
+  S.nch = false;
+  S.nchF = 1000;
 
   // ------------------------------------------------------------------ audio
 
@@ -220,6 +231,8 @@
     post({ type: 'tune', dial: S.dial });
     post({ type: 'volume', volume: S.volume });
     post({ type: 'squelch', thresh: squelchThresh(), db: squelchDb() });
+    post({ type: 'notch', on: S.nch, f: S.nchF });
+    post({ type: 'nr', on: S.nr });
   }
 
   function squelchThresh() {
@@ -599,6 +612,7 @@
   // ------------------------------------------------------------------ canvases
 
   let panW = 0, panH = 0, panDpr = 1;
+  let audioW = 0, audioH = 0;
   let fallW = 0, fallH = 0, fallImg = null;
 
   function resize() {
@@ -611,6 +625,16 @@
       elPan.width = Math.round(pw * panDpr);
       elPan.height = Math.round(ph * panDpr);
       panCtx.setTransform(panDpr, 0, 0, panDpr, 0, 0);
+    }
+
+    const aw = elAudio.clientWidth;
+    const ah = elAudio.clientHeight;
+    if (aw && ah) {
+      audioW = aw;
+      audioH = ah;
+      elAudio.width = Math.round(aw * panDpr);
+      elAudio.height = Math.round(ah * panDpr);
+      audioCtx.setTransform(panDpr, 0, 0, panDpr, 0, 0);
     }
 
     const fw = elFall.clientWidth;
@@ -662,6 +686,10 @@
   let smooth = new Float32Array(1024).fill(DB_MIN);
   let meterS = 0;
   let needDraw = true;
+  let latestAudio = null;
+  let audioSmooth = null;
+  const AUDIO_DB_MIN = -72;
+  const AUDIO_DB_MAX = -8;
 
   // Live dongles arrive with an unknown absolute level, so the panadapter is
   // auto-levelled: the band noise (spectrum median) is pinned near the bottom
@@ -671,6 +699,11 @@
   const specSortBuf = new Float32Array(1024);
 
   function onFrame(m) {
+    if (m.type === 'audio') {
+      latestAudio = m.spec;
+      needDraw = true;
+      return;
+    }
     if (m.type !== 'frame') return;
     if (S.source === 'rtl' && m.spec) {
       const s = m.spec;
@@ -804,6 +837,9 @@
       panCtx.fill();
     }
 
+    // ---- audio strip ----
+    drawAudio();
+
     // ---- waterfall ----
     if (spec && fallW && fallH && fallImg) {
       const d = fallImg.data;
@@ -823,6 +859,110 @@
         d[o + 3] = 255;
       }
       fallCtx.putImageData(fallImg, 0, 0);
+    }
+  }
+
+  function drawAudio() {
+    if (!audioW || !audioH) return;
+    const w = audioW, h = audioH;
+    audioCtx.clearRect(0, 0, w, h);
+    audioCtx.fillStyle = '#04070b';
+    audioCtx.fillRect(0, 0, w, h);
+
+    const spec = latestAudio;
+    if (spec) {
+      if (!audioSmooth || audioSmooth.length !== spec.length) {
+        audioSmooth = new Float32Array(spec.length).fill(AUDIO_DB_MIN);
+      }
+      for (let i = 0; i < spec.length; i++) {
+        const v = spec[i];
+        audioSmooth[i] = v > audioSmooth[i]
+          ? audioSmooth[i] + (v - audioSmooth[i]) * 0.6
+          : audioSmooth[i] + (v - audioSmooth[i]) * 0.25;
+      }
+    }
+
+    // notch band
+    if (S.nch) {
+      const half = S.nchF / 16;   // ~1/2 of the -3 dB width (Q = 8)
+      const x0 = ((S.nchF - half) / AUDIO_MAX) * w;
+      const x1 = ((S.nchF + half) / AUDIO_MAX) * w;
+      audioCtx.fillStyle = 'rgba(255, 93, 93, 0.16)';
+      audioCtx.fillRect(x0, 0, Math.max(2, x1 - x0), h);
+    }
+
+    // audio spectrum
+    if (spec) {
+      const hzPerBin = (S.span / 4) / 256;
+      const yOf = (db) => {
+        const t = Math.max(0, Math.min(1, (db - AUDIO_DB_MIN) / (AUDIO_DB_MAX - AUDIO_DB_MIN)));
+        return h - t * (h - 12);
+      };
+      const grad = audioCtx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, 'rgba(120, 210, 235, 0.35)');
+      grad.addColorStop(1, 'rgba(120, 210, 235, 0.02)');
+      audioCtx.beginPath();
+      audioCtx.moveTo(0, h);
+      for (let x = 0; x <= w; x++) {
+        const f0 = (x / w) * AUDIO_MAX;
+        const f1 = ((x + 1) / w) * AUDIO_MAX;
+        const i0 = Math.floor(f0 / hzPerBin);
+        const i1 = Math.max(i0 + 1, Math.floor(f1 / hzPerBin));
+        let m = -200;
+        for (let i = i0; i < i1 && i < audioSmooth.length; i++) if (audioSmooth[i] > m) m = audioSmooth[i];
+        audioCtx.lineTo(x, yOf(m));
+      }
+      audioCtx.lineTo(w, h);
+      audioCtx.closePath();
+      audioCtx.fillStyle = grad;
+      audioCtx.fill();
+
+      audioCtx.beginPath();
+      for (let x = 0; x <= w; x++) {
+        const f0 = (x / w) * AUDIO_MAX;
+        const f1 = ((x + 1) / w) * AUDIO_MAX;
+        const i0 = Math.floor(f0 / hzPerBin);
+        const i1 = Math.max(i0 + 1, Math.floor(f1 / hzPerBin));
+        let m = -200;
+        for (let i = i0; i < i1 && i < audioSmooth.length; i++) if (audioSmooth[i] > m) m = audioSmooth[i];
+        const y = yOf(m);
+        if (x === 0) audioCtx.moveTo(x, y); else audioCtx.lineTo(x, y);
+      }
+      audioCtx.strokeStyle = 'rgba(130, 220, 240, 0.85)';
+      audioCtx.lineWidth = 1;
+      audioCtx.stroke();
+    }
+
+    // notch marker
+    if (S.nch) {
+      const nx = (S.nchF / AUDIO_MAX) * w;
+      audioCtx.strokeStyle = '#ff5d5d';
+      audioCtx.lineWidth = 1;
+      audioCtx.beginPath();
+      audioCtx.moveTo(Math.round(nx) + 0.5, 0);
+      audioCtx.lineTo(Math.round(nx) + 0.5, h);
+      audioCtx.stroke();
+      audioCtx.fillStyle = '#ff5d5d';
+      audioCtx.beginPath();
+      audioCtx.moveTo(nx - 4, 10);
+      audioCtx.lineTo(nx + 4, 10);
+      audioCtx.lineTo(nx, 2);
+      audioCtx.closePath();
+      audioCtx.fill();
+    }
+
+    // labels
+    audioCtx.font = '9px ui-monospace, monospace';
+    audioCtx.textBaseline = 'bottom';
+    audioCtx.fillStyle = 'rgba(120, 150, 180, 0.6)';
+    audioCtx.textAlign = 'left';
+    audioCtx.fillText('AUDIO', 4, h - 3);
+    audioCtx.textAlign = 'right';
+    audioCtx.fillText('3.5k', w - 4, h - 3);
+    if (S.nch) {
+      audioCtx.textAlign = 'left';
+      audioCtx.fillStyle = '#ff8a8a';
+      audioCtx.fillText('NCH ' + (S.nchF >= 1000 ? (S.nchF / 1000).toFixed(2) + 'k' : S.nchF + 'Hz'), 4, h - 14);
     }
   }
 
@@ -888,6 +1028,54 @@
     post({ type: 'bw', bw: S.bw });
     renderReadout();
   });
+
+  // ---- audio processing: noise reduction and notch ----
+
+  function notchLabel() {
+    return S.nchF >= 1000 ? (S.nchF / 1000).toFixed(2) + 'k' : S.nchF + ' Hz';
+  }
+
+  function updateProcUI() {
+    elNrBtn.classList.toggle('on', S.nr);
+    elNchBtn.classList.toggle('on', S.nch);
+    elNchInfo.textContent = (S.nr ? 'NR on' : 'NR off') + ' · ' + (S.nch ? 'notch ' + notchLabel() : 'notch off');
+  }
+
+  function setNr(on) {
+    S.nr = !!on;
+    post({ type: 'nr', on: S.nr });
+    updateProcUI();
+    needDraw = true;
+  }
+
+  function setNotch(on, f) {
+    if (f != null) S.nchF = Math.max(150, Math.min(AUDIO_MAX, Math.round(f)));
+    if (on != null) S.nch = !!on;
+    post({ type: 'notch', on: S.nch, f: S.nchF });
+    updateProcUI();
+    needDraw = true;
+  }
+
+  elNrBtn.addEventListener('click', () => setNr(!S.nr));
+  elNchBtn.addEventListener('click', () => setNotch(!S.nch, null));
+
+  let audioDrag = false;
+
+  function audioPick(e) {
+    const r = elAudio.getBoundingClientRect();
+    const x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+    setNotch(true, (x / Math.max(1, r.width)) * AUDIO_MAX);
+  }
+
+  elAudio.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    audioDrag = true;
+    try { elAudio.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    audioPick(e);
+  });
+  elAudio.addEventListener('pointermove', (e) => { if (audioDrag) audioPick(e); });
+  elAudio.addEventListener('pointerup', () => { audioDrag = false; });
+  elAudio.addEventListener('pointercancel', () => { audioDrag = false; });
 
   // ---- memories ----
 
@@ -977,6 +1165,7 @@
   } catch (e) { /* storage may be off */ }
   refreshSourceUI();
   loadMemories();
+  updateProcUI();
 
   buildChips();
   syncBwSlider();

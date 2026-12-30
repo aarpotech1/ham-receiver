@@ -54,8 +54,7 @@ function designDecimator(taps, cutoffNorm) {
 
 // ---------------------------------------------------------------- FFT
 
-const FFT = (() => {
-  const n = FFT_N;
+function makeFFT(n) {
   const bits = Math.round(Math.log2(n));
   const rev = new Uint16Array(n);
   for (let i = 0; i < n; i++) {
@@ -92,7 +91,23 @@ const FFT = (() => {
       }
     }
   };
-})();
+}
+
+const FFT = makeFFT(FFT_N);
+
+const NR_N = 256;     // noise-reduction frame (audio domain)
+const NR_HOP = 64;    // 75 % overlap, Hann analysis + synthesis
+const NR_FFT = makeFFT(NR_N);
+
+function nrIfft(re, im) {
+  for (let i = 0; i < NR_N; i++) im[i] = -im[i];
+  NR_FFT(re, im);
+  const s = 1 / NR_N;
+  for (let i = 0; i < NR_N; i++) {
+    re[i] *= s;
+    im[i] = -im[i] * s;
+  }
+}
 
 // ---------------------------------------------------------------- voice
 
@@ -195,6 +210,34 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.livePowCount = 0;
     this.livePn = 0;
     this.sqDb = -100;
+
+    // audio processing: notch filter + spectral noise reduction
+    this.nchOn = false;
+    this.nchF = 1000;
+    this.nchB0 = 1; this.nchB1 = 0; this.nchB2 = 0;
+    this.nchA1 = 0; this.nchA2 = 0;
+    this.nchX1 = 0; this.nchX2 = 0; this.nchY1 = 0; this.nchY2 = 0;
+
+    this.nrOn = false;
+    this.nrCount = 0;
+    this.nrIn = new Float32Array(NR_N);
+    this.nrOut = new Float32Array(1024);
+    this.nrNoise = new Float32Array((NR_N >> 1) + 1);
+    this.nrGain = new Float32Array((NR_N >> 1) + 1);
+    this.nrTmp = new Float32Array((NR_N >> 1) + 1);
+    this.nrRe = new Float32Array(NR_N);
+    this.nrIm = new Float32Array(NR_N);
+    this.nrWin = new Float32Array(NR_N);
+    for (let i = 0; i < NR_N; i++) {
+      this.nrWin[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (NR_N - 1));
+    }
+
+    // audio spectrum for the notch display
+    this.asBuf = new Float32Array(NR_N);
+    this.asPos = 0;
+    this.asSkip = 0;
+    this.asRe = new Float32Array(NR_N);
+    this.asIm = new Float32Array(NR_N);
 
     // receiver state
     this.h1 = designLowpass(TAPS1, STAGE1_CUTOFF / this.Fs);
@@ -301,6 +344,17 @@ class RadioProcessor extends AudioWorkletProcessor {
       case 'flush':
         if (this.live) this.liveRead = this.liveWrite;
         break;
+      case 'nr': {
+        const was = this.nrOn;
+        this.nrOn = !!m.on;
+        if (this.nrOn && !was) this.resetNr();
+        break;
+      }
+      case 'notch':
+        this.nchOn = !!m.on;
+        this.nchF = m.f;
+        this.updateNotch();
+        break;
       default:
         break;
     }
@@ -316,9 +370,129 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.bqX1 = 0; this.bqX2 = 0; this.bqY1 = 0; this.bqY2 = 0;
     this.specRe.fill(0); this.specIm.fill(0);
     this.specPos = 0;
+    this.nchX1 = 0; this.nchX2 = 0; this.nchY1 = 0; this.nchY2 = 0;
+    this.asPos = 0;
+    this.asBuf.fill(0);
+    this.resetNr();
   }
 
   // ------------------------------------------------------------ live source
+
+  // ------------------------------------------------------------ audio processing
+
+  resetNr() {
+    this.nrCount = 0;
+    this.nrIn.fill(0);
+    this.nrOut.fill(0);
+    this.nrNoise.fill(0);
+    this.nrGain.fill(1);
+  }
+
+  updateNotch() {
+    if (!this.nchOn) return;
+    const fs = this.Fs4;
+    const f0 = Math.max(60, Math.min(fs * 0.45, this.nchF));
+    const w0 = 2 * Math.PI * f0 / fs;
+    const cw = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * 8);
+    const a0 = 1 + alpha;
+    this.nchB0 = 1 / a0;
+    this.nchB1 = (-2 * cw) / a0;
+    this.nchB2 = 1 / a0;
+    this.nchA1 = (-2 * cw) / a0;
+    this.nchA2 = (1 - alpha) / a0;
+  }
+
+  // Second-order notch, direct form I, at the audio rate.
+  notch(a) {
+    const y = this.nchB0 * a + this.nchB1 * this.nchX1 + this.nchB2 * this.nchX2
+      - this.nchA1 * this.nchY1 - this.nchA2 * this.nchY2;
+    this.nchX2 = this.nchX1;
+    this.nchX1 = a;
+    this.nchY2 = this.nchY1;
+    this.nchY1 = y;
+    return y;
+  }
+
+  // Spectral noise reduction: overlap-add STFT, Wiener-style gain from a
+  // tracked per-bin noise floor. Adds NR_N samples of delay.
+  nr(a) {
+    const N = NR_N;
+    const HALF = N >> 1;
+    this.nrIn[this.nrCount & (N - 1)] = a;
+    this.nrCount++;
+
+    const outIdx = (this.nrCount - 1 - N) & 1023;
+    const y = this.nrOut[outIdx] / 1.5;
+    this.nrOut[outIdx] = 0;
+
+    if ((this.nrCount & (NR_HOP - 1)) === 0 && this.nrCount >= N) {
+      const start = this.nrCount - N;
+      const re = this.nrRe, im = this.nrIm, win = this.nrWin, inp = this.nrIn;
+      for (let i = 0; i < N; i++) {
+        re[i] = inp[(start + i) & (N - 1)] * win[i];
+        im[i] = 0;
+      }
+      NR_FFT(re, im);
+
+      const noise = this.nrNoise, gain = this.nrGain, tmp = this.nrTmp;
+      for (let k = 0; k <= HALF; k++) {
+        const mag = Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+        let nz = noise[k];
+        if (nz <= 0) nz = mag * 0.8;
+        if (mag < nz) nz += (mag - nz) * 0.35;
+        else nz += (mag - nz) * 0.002;
+        noise[k] = nz;
+        const ratio = mag / (nz * 1.9 + 1e-12);
+        tmp[k] = ratio > 1 ? 1 - 1 / (ratio * ratio) : 0;
+      }
+      for (let k = 0; k <= HALF; k++) {
+        const a0 = tmp[k > 0 ? k - 1 : k];
+        const b0 = tmp[k];
+        const c0 = tmp[k < HALF ? k + 1 : k];
+        let g = (a0 + 2 * b0 + c0) * 0.25;
+        const gg = gain[k] * 0.6 + g * 0.4;
+        gain[k] = gg;
+        g = gg < 0.06 ? 0.06 : gg;
+        re[k] *= g;
+        im[k] *= g;
+      }
+      for (let k = 1; k < HALF; k++) {
+        re[N - k] = re[k];
+        im[N - k] = -im[k];
+      }
+      nrIfft(re, im);
+
+      for (let i = 0; i < N; i++) {
+        const oi = (start + i) & 1023;
+        this.nrOut[oi] += re[i] * win[i];
+      }
+    }
+    return y;
+  }
+
+  // Audio spectrum (0 .. Fs4/2) for the notch display.
+  pushAudio(a) {
+    const buf = this.asBuf;
+    buf[this.asPos++] = a;
+    if (this.asPos < NR_N) return;
+    this.asPos = 0;
+    if ((++this.asSkip & 1) !== 0) return;
+    const re = this.asRe, im = this.asIm, win = this.nrWin;
+    for (let i = 0; i < NR_N; i++) {
+      re[i] = buf[i] * win[i];
+      im[i] = 0;
+    }
+    NR_FFT(re, im);
+    const bins = 96;
+    const out = new Float32Array(bins);
+    const norm = 2 / NR_N;
+    for (let i = 0; i < bins; i++) {
+      const mag = Math.sqrt(re[i] * re[i] + im[i] * im[i]) * norm;
+      out[i] = 20 * Math.log10(mag + 1e-7);
+    }
+    this.port.postMessage({ type: 'audio', spec: out }, [out.buffer]);
+  }
 
   setLive(on, k) {
     this.live = !!on;
@@ -772,7 +946,11 @@ class RadioProcessor extends AudioWorkletProcessor {
       const want = sqP > sqLim ? 1 : 0;
       gate += (want - gate) * 0.08;
 
-      a32[j] = (agcOn ? a * gain : a * 4) * gate;
+      let s = (agcOn ? a * gain : a * 4) * gate;
+      if (this.nchOn) s = this.notch(s);
+      if (this.nrOn) s = this.nr(s);
+      this.pushAudio(s);
+      a32[j] = s;
     }
 
     this.p2 = p2;

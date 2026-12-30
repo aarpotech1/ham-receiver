@@ -206,6 +206,14 @@ header {
   flex: 0 0 auto;
   display: block;
 }
+#audio {
+  width: 100%;
+  height: 54px;
+  flex: 0 0 auto;
+  display: block;
+  border-top: 1px solid var(--line);
+  touch-action: none;
+}
 #fall {
   width: 100%;
   flex: 1 1 0;
@@ -276,6 +284,33 @@ header {
   font-size: 12px;
   color: var(--cyan);
   min-width: 48px;
+}
+
+/* ---------- processing row ---------- */
+
+.proc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+}
+.proc-row .chip {
+  padding: 6px 12px;
+}
+.proc-row .chip.on {
+  color: #0a1016;
+  background: var(--cyan);
+  border-color: var(--cyan);
+  font-weight: 600;
+}
+.proc-info {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- sliders ---------- */
@@ -583,5 +618,6 @@ input[type="range"]::-moz-range-thumb {
 @media (max-height: 640px) {
   #freqDigits { font-size: 24px; }
   #pan { height: 72px; }
+  #audio { height: 44px; }
   .sliders { padding-bottom: 6px; }
 }
