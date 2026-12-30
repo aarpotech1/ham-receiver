@@ -318,6 +318,81 @@ header {
   text-overflow: ellipsis;
 }
 
+/* ---------- scan log ---------- */
+
+.scan-log {
+  margin: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 6px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.scan-log.hidden { display: none; }
+.scan-log-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.scan-log-count {
+  flex: 1 1 auto;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--dim);
+}
+.scan-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 76px;
+  overflow-y: auto;
+}
+.scan-log-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border-left: 2px solid #4fd07a;
+  border-radius: 0 5px 5px 0;
+  background: var(--panel-2);
+  text-align: left;
+  width: 100%;
+  border-top: none;
+  border-right: none;
+  border-bottom: none;
+  color: var(--text);
+}
+.scan-log-row:active { background: #16222e; }
+.scan-log-f {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
+.scan-log-m {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--dim);
+  letter-spacing: 0.5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scan-log-s {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #4fd07a;
+  letter-spacing: 0.5px;
+  flex: 0 0 auto;
+}
+
 /* ---------- help sheet ---------- */
 
 .help-list {

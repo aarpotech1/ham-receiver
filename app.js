@@ -362,6 +362,10 @@
   const elClipList = $('clipList');
   const elClipsModal = $('clipsModal');
   const elScanBtn = $('scanBtn');
+  const elScanLog = $('scanLog');
+  const elScanLogList = $('scanLogList');
+  const elScanLogCount = $('scanLogCount');
+  const elScanLogClear = $('scanLogClear');
   const elScanDir = $('scanDir');
   const elScanThr = $('scanThr');
   const elScanThrVal = $('scanThrVal');
@@ -2215,8 +2219,75 @@
   let scanDir = 1;
   let scanThr = 8;
   let scanGoodSince = 0;
+  let scanPeak = 0;
   let scanNextStep = 0;
   let scanTimer = 0;
+  let scanLog = [];       // { f, mode, when, s }
+
+  function scanSLabel(s) {
+    if (s < 9.5) return 'S' + Math.max(1, Math.round(s));
+    return 'S9+' + Math.max(0, Math.round((s - 9) * 6));
+  }
+
+  function renderScanLog() {
+    elScanLog.classList.toggle('hidden', !scanLog.length);
+    elScanLogCount.textContent = scanLog.length + ' found';
+    if (!scanLog.length) { elScanLogList.innerHTML = ''; return; }
+    elScanLogList.innerHTML = '';
+    scanLog.forEach((e, i) => {
+      const row = document.createElement('button');
+      row.className = 'scan-log-row';
+      const tt = new Date(e.when);
+      const p = (n) => String(n).padStart(2, '0');
+      const clock = p(tt.getHours()) + ':' + p(tt.getMinutes()) + ':' + p(tt.getSeconds());
+      const f = document.createElement('span');
+      f.className = 'scan-log-f';
+      f.textContent = formatHz(e.f);
+      const m = document.createElement('span');
+      m.className = 'scan-log-m';
+      m.textContent = e.mode + ' · ' + clock;
+      const sl = document.createElement('span');
+      sl.className = 'scan-log-s';
+      sl.textContent = scanSLabel(e.s);
+      row.appendChild(f); row.appendChild(m); row.appendChild(sl);
+      row.addEventListener('click', () => scanLogJump(i));
+      elScanLogList.appendChild(row);
+    });
+  }
+
+  function scanLogAdd(f, mode, when, s) {
+    scanLog.unshift({ f, mode, when, s: s || 0 });
+    if (scanLog.length > 40) scanLog.length = 40;
+    renderScanLog();
+  }
+
+  // Tap an entry: retune to the frequency it was found on.
+  function scanLogJump(i) {
+    const e = scanLog[i];
+    if (!e) return;
+    const idx = BANDS.findIndex((b) => e.f >= b.lo && e.f <= b.hi);
+    if (idx >= 0) {
+      S.bandIdx = idx;
+      S.fc = e.f;
+      S.dial = e.f;
+      S.mode = BANDS[idx].forceMode || e.mode;
+      S.bw = clampBw(S.mode, S.bw);
+      syncAll();
+      tuneDongle();
+      refreshChips();
+      syncBwSlider();
+      renderReadout();
+      drawKnob();
+      needDraw = true;
+    } else {
+      setDial(e.f);
+    }
+  }
+
+  elScanLogClear.addEventListener('click', () => {
+    scanLog = [];
+    renderScanLog();
+  });
 
   function updateScanUI() {
     elScanBtn.classList.toggle('on', scanning);
@@ -2251,10 +2322,14 @@
   function scanMeter(s) {
     const now = Date.now();
     if (s >= scanThr) {
-      if (!scanGoodSince) scanGoodSince = now;
-      else if (now - scanGoodSince >= SCAN_HOLD) {
-        // the signal has stayed up long enough: park here
-        stopScan();
+      if (!scanGoodSince) { scanGoodSince = now; scanPeak = s; }
+      else {
+        if (s > scanPeak) scanPeak = s;
+        if (now - scanGoodSince >= SCAN_HOLD) {
+          // the signal has stayed up long enough: park here and log it
+          scanLogAdd(S.dial, S.mode, now, scanPeak);
+          stopScan();
+        }
       }
     } else {
       scanGoodSince = 0;
