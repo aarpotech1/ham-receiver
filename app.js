@@ -78,6 +78,69 @@
     },
   ];
 
+  // Band plan: the sub-portions of each band the receiver can show, by
+  // frequency. Labels are short because they are drawn inside the strip.
+  const PLANS = {
+    '80m': [
+      { lo: 3500000, hi: 3570000, t: 'CW', k: 'cw' },
+      { lo: 3570000, hi: 3600000, t: 'DIGI', k: 'digi' },
+      { lo: 3600000, hi: 3840000, t: 'PHONE', k: 'phone' },
+      { lo: 3840000, hi: 4000000, t: 'AM', k: 'am' },
+    ],
+    '40m': [
+      { lo: 7000000, hi: 7040000, t: 'CW', k: 'cw' },
+      { lo: 7040000, hi: 7100000, t: 'DIGI', k: 'digi' },
+      { lo: 7100000, hi: 7200000, t: 'PHONE', k: 'phone' },
+      { lo: 7200000, hi: 7300000, t: 'AM', k: 'am' },
+    ],
+    '20m': [
+      { lo: 14000000, hi: 14070000, t: 'CW', k: 'cw' },
+      { lo: 14070000, hi: 14100000, t: 'DIGI', k: 'digi' },
+      { lo: 14100000, hi: 14350000, t: 'PHONE', k: 'phone' },
+    ],
+    '15m': [
+      { lo: 21000000, hi: 21070000, t: 'CW', k: 'cw' },
+      { lo: 21070000, hi: 21150000, t: 'DIGI', k: 'digi' },
+      { lo: 21150000, hi: 21450000, t: 'PHONE', k: 'phone' },
+    ],
+    '10m': [
+      { lo: 28000000, hi: 28300000, t: 'CW', k: 'cw' },
+      { lo: 28300000, hi: 28500000, t: 'DIGI', k: 'digi' },
+      { lo: 28500000, hi: 29600000, t: 'PHONE', k: 'phone' },
+      { lo: 29600000, hi: 29700000, t: 'FM', k: 'fm' },
+    ],
+    '2m': [
+      { lo: 144000000, hi: 144100000, t: 'CW', k: 'cw' },
+      { lo: 144100000, hi: 145500000, t: 'DIGI', k: 'digi' },
+      { lo: 145500000, hi: 148000000, t: 'FM', k: 'fm' },
+    ],
+  };
+
+  // Band plan graphics, one colour per portion kind.
+  const PLAN_COLOURS = {
+    cw: { bar: 'rgba(255, 180, 84, 0.34)', text: '#ffd59b' },
+    digi: { bar: 'rgba(71, 215, 255, 0.32)', text: '#9be9ff' },
+    phone: { bar: 'rgba(79, 208, 122, 0.30)', text: '#93e4b0' },
+    am: { bar: 'rgba(180, 140, 255, 0.30)', text: '#ceb9ff' },
+    fm: { bar: 'rgba(255, 120, 160, 0.30)', text: '#ffa8c2' },
+  };
+
+  // The plan to draw right now: the selected band in simulated mode, or
+  // whichever band's plan the live dongle is currently sitting in.
+  function activePlan() {
+    const b = BANDS[S.bandIdx];
+    if (S.source !== 'rtl') return PLANS[b.id] || [];
+    if (S.fc >= b.lo && S.fc <= b.hi && PLANS[b.id]) return PLANS[b.id];
+    for (let i = 0; i < BANDS.length; i++) {
+      const spans = PLANS[BANDS[i].id];
+      if (!spans) continue;
+      for (let j = 0; j < spans.length; j++) {
+        if (S.fc >= spans[j].lo && S.fc <= spans[j].hi) return spans;
+      }
+    }
+    return [];
+  }
+
   const MODES = ['LSB', 'USB', 'CW', 'AM', 'FM'];
   const STEPS = [10, 100, 1000, 10000];
 
@@ -547,7 +610,13 @@
   function renderReadout() {
     elFreq.textContent = formatHz(S.dial);
     const b = BANDS[S.bandIdx];
-    elBandName.textContent = b.name;
+    // name the plan portion the dial is sitting in, when there is one
+    let bandText = b.name;
+    const plan = activePlan();
+    for (let i = 0; i < plan.length; i++) {
+      if (S.dial >= plan[i].lo && S.dial <= plan[i].hi) { bandText = b.name + ' ' + plan[i].t; break; }
+    }
+    elBandName.textContent = bandText;
     elModeName.textContent = S.mode;
     elBwName.textContent = formatBw(S.bw);
   }
@@ -860,6 +929,9 @@
       panCtx.stroke();
     }
 
+    // ---- band plan strip along the bottom of the panadapter ----
+    drawPlan();
+
     // tuning cursor
     const tuned = S.dial + (S.mode === 'CW' ? 700 : 0);
     const tx = ((tuned - (S.fc - span / 2)) / span) * panW;
@@ -902,6 +974,54 @@
       }
       fallCtx.putImageData(fallImg, 0, 0);
     }
+  }
+
+  function drawPlan() {
+    const plan = activePlan();
+    if (!plan.length) return;
+    const span = S.span;
+    const fcStart = S.fc - span / 2;
+    const fcEnd = fcStart + span;
+
+    // faint background so the strip reads as a band-plan band
+    panCtx.fillStyle = 'rgba(8, 14, 20, 0.72)';
+    panCtx.fillRect(0, panH - 30, panW, 30);
+    panCtx.fillStyle = 'rgba(40, 60, 80, 0.5)';
+    panCtx.fillRect(0, panH - 30, panW, 1);
+
+    panCtx.save();
+    panCtx.beginPath();
+    panCtx.rect(0, panH - 30, panW, 30);
+    panCtx.clip();
+
+    for (let i = 0; i < plan.length; i++) {
+      const seg = plan[i];
+      if (seg.hi < fcStart || seg.lo > fcEnd) continue;
+      const x0 = ((seg.lo - fcStart) / span) * panW;
+      const x1 = ((seg.hi - fcStart) / span) * panW;
+      const col = PLAN_COLOURS[seg.k] || PLAN_COLOURS.phone;
+      const w = x1 - x0;
+
+      panCtx.fillStyle = col.bar;
+      panCtx.fillRect(x0, panH - 24, w, 12);
+      panCtx.strokeStyle = col.bar;
+      panCtx.lineWidth = 1;
+      panCtx.strokeRect(Math.round(x0) + 0.5, panH - 24.5, Math.round(w), 12);
+
+      // label only where it fits, centred on the visible part of the segment
+      const vx0 = Math.max(0, x0);
+      const vx1 = Math.min(panW, x1);
+      const cx = (vx0 + vx1) / 2;
+      panCtx.font = '9px ui-monospace, monospace';
+      panCtx.textAlign = 'center';
+      panCtx.textBaseline = 'middle';
+      const tw = panCtx.measureText(seg.t).width;
+      if (tw + 6 <= vx1 - vx0) {
+        panCtx.fillStyle = col.text;
+        panCtx.fillText(seg.t, cx, panH - 18);
+      }
+    }
+    panCtx.restore();
   }
 
   function drawAudio() {
