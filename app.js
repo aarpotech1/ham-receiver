@@ -242,6 +242,8 @@
   const elDsgPpm = $('dsgPpm');
   const elDsgBias = $('dsgBias');
   const elDsgStatus = $('dsgStatus');
+  const elKnob = $('knob');
+  const elKnobPos = $('knobPos');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -805,6 +807,7 @@
     }
     post({ type: 'tune', dial: f });
     renderReadout();
+    drawKnob();
     needDraw = true;
   }
 
@@ -1305,6 +1308,180 @@
     post({ type: 'bw', bw: S.bw });
     renderReadout();
   });
+
+  // ---- tuning knob ----
+
+  const knobCtx = elKnob.getContext('2d');
+  const KNOB_SIZE = 96;
+  const knobDpr = Math.min(window.devicePixelRatio || 1, 2);
+  elKnob.width = KNOB_SIZE * knobDpr;
+  elKnob.height = KNOB_SIZE * knobDpr;
+  knobCtx.scale(knobDpr, knobDpr);
+
+  let knobDragging = false;
+  let knobLastAngle = 0;
+  let knobLastY = 0;
+  let knobLastVel = 0;      // Hz per ms, for the inertia after release
+  let knobMoveTime = 0;
+  let knobRaf = 0;
+
+  function knobAngle() {
+    const b = BANDS[S.bandIdx];
+    const span = Math.max(1, b.hi - b.lo);
+    const frac = Math.max(0, Math.min(1, (S.dial - b.lo) / span));
+    return frac * 270;       // degrees, 0 = band low end
+  }
+
+  function drawKnob() {
+    const c = knobCtx;
+    const cx = 48, cy = 48, r = 40;
+    c.clearRect(0, 0, KNOB_SIZE, KNOB_SIZE);
+
+    // scale arc over the 270° travel
+    const a0 = (135) * Math.PI / 180;          // 135° -> 405° sweep, gap at bottom
+    const a1 = a0 + 270 * Math.PI / 180;
+    c.lineWidth = 3;
+    c.strokeStyle = '#16222e';
+    c.beginPath();
+    c.arc(cx, cy, r, a0, a1);
+    c.stroke();
+
+    // tick marks
+    for (let i = 0; i <= 27; i++) {
+      const a = a0 + (i / 27) * (270 * Math.PI / 180);
+      const rr = r + 3;
+      c.strokeStyle = i % 9 === 0 ? 'rgba(255,180,84,0.55)' : 'rgba(97,117,138,0.5)';
+      c.lineWidth = i % 9 === 0 ? 2 : 1;
+      c.beginPath();
+      c.moveTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+      c.lineTo(cx + Math.cos(a) * (rr + (i % 9 === 0 ? 4 : 2)), cy + Math.sin(a) * (rr + (i % 9 === 0 ? 4 : 2)));
+      c.stroke();
+    }
+
+    // knob body
+    const g = c.createRadialGradient(cx - 8, cy - 10, 4, cx, cy, r);
+    g.addColorStop(0, '#26343f');
+    g.addColorStop(1, '#0d141c');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(cx, cy, r - 2, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = '#1b2733';
+    c.lineWidth = 1.5;
+    c.stroke();
+
+    // pointer mark
+    const pa = (a0 + (knobAngle() / 270) * (270 * Math.PI / 180));
+    c.strokeStyle = '#ffb454';
+    c.lineWidth = 3;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(cx + Math.cos(pa) * (r - 16), cy + Math.sin(pa) * (r - 16));
+    c.lineTo(cx + Math.cos(pa) * (r - 6), cy + Math.sin(pa) * (r - 6));
+    c.stroke();
+    c.fillStyle = '#ffb454';
+    c.beginPath();
+    c.arc(cx, cy, 4, 0, Math.PI * 2);
+    c.fill();
+
+    // readout of position within the band
+    const b = BANDS[S.bandIdx];
+    const mid = (b.lo + b.hi) / 2;
+    const off = S.dial - mid;
+    elKnobPos.textContent = Math.abs(off) < 1000
+      ? 'band centre'
+      : (off > 0 ? '+' : '−') + formatBw(Math.abs(off)) + ' from centre';
+  }
+
+  function knobAngleOf(e) {
+    const r = elKnob.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    return { a: Math.atan2(dy, dx), d: Math.sqrt(dx * dx + dy * dy) };
+  }
+
+  function knobApply(deltaHz, now) {
+    if (!deltaHz) return;
+    const before = S.dial;
+    setDial(S.dial + deltaHz);
+    const moved = S.dial - before;
+    if (now) {
+      const dt = Math.max(1, now - knobMoveTime);
+      knobLastVel = moved / dt;
+      knobMoveTime = now;
+    }
+  }
+
+  function knobInertia() {
+    knobRaf = 0;
+    if (knobDragging) return;
+    if (Math.abs(knobLastVel) < 0.05) { knobLastVel = 0; return; }
+    const now = performance.now();
+    const dt = Math.min(32, now - knobMoveTime);
+    knobMoveTime = now;
+    knobLastVel *= Math.pow(0.9, dt / 16);   // decays quickly
+    const before = S.dial;
+    setDial(S.dial + knobLastVel * dt);
+    if (S.dial === before && Math.abs(knobLastVel) < 0.5) { knobLastVel = 0; return; }
+    knobRaf = requestAnimationFrame(knobInertia);
+  }
+
+  elKnob.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    knobDragging = true;
+    knobLastVel = 0;
+    if (knobRaf) cancelAnimationFrame(knobRaf);
+    knobRaf = 0;
+    try { elKnob.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    const p = knobAngleOf(e);
+    knobLastAngle = p.a;
+    knobLastY = e.clientY;
+    knobMoveTime = performance.now();
+  });
+
+  elKnob.addEventListener('pointermove', (e) => {
+    if (!knobDragging) return;
+    const now = performance.now();
+    const r = elKnob.getBoundingClientRect();
+    const px = e.clientX - (r.left + r.width / 2);
+    const py = e.clientY - (r.top + r.height / 2);
+    const dist = Math.sqrt(px * px + py * py);
+    const centre = r.width * 0.28;
+
+    // Hz per degree of rotation, scaled up the further the touch is from
+    // the knob's centre
+    const hzPerDeg = STEPS[S.stepIdx] * 0.5;
+    const rate = 1 + Math.min(4, Math.max(0, (dist - centre) / (r.width * 0.22)));
+
+    let delta = 0;
+    if (dist >= centre) {
+      // circular drag: rotation about the knob centre drives the dial
+      const a = Math.atan2(py, px);
+      let da = a - knobLastAngle;
+      if (da > Math.PI) da -= Math.PI * 2;
+      else if (da < -Math.PI) da += Math.PI * 2;
+      knobLastAngle = a;
+      delta = (da * 180 / Math.PI) * hzPerDeg * rate;
+      knobLastY = e.clientY;
+    } else {
+      // near the centre a circle is too small to read, so use vertical drag
+      const dy = knobLastY - e.clientY;
+      knobLastY = e.clientY;
+      delta = dy * hzPerDeg * rate * 1.2;
+      knobLastAngle = Math.atan2(py, px);
+    }
+    knobApply(delta, now);
+  });
+
+  function knobRelease(e) {
+    if (!knobDragging) return;
+    knobDragging = false;
+    // if the finger rested before lifting, don't keep spinning
+    if (performance.now() - knobMoveTime > 120) knobLastVel = 0;
+    if (!knobRaf && knobLastVel) knobRaf = requestAnimationFrame(knobInertia);
+  }
+  elKnob.addEventListener('pointerup', knobRelease);
+  elKnob.addEventListener('pointercancel', knobRelease);
 
   // ---- scan ----
 
@@ -1846,6 +2023,7 @@
 
   elStepSel.textContent = STEPS[S.stepIdx] >= 1000 ? STEPS[S.stepIdx] / 1000 + 'k' : String(STEPS[S.stepIdx]);
   elVol.value = String(Math.round(S.volume * 100));
+  drawKnob();
   try {
     elRtlHost.value = localStorage.getItem('rtlHost') || '';
     elRtlPort.value = localStorage.getItem('rtlPort') || '1234';
