@@ -273,6 +273,29 @@
 
   initActivityBars();
 
+  // ------------------------------------------------------------------ panadapter span
+  //
+  // The visible width of the scope. Switching it rebuilds the spectrum
+  // window, the waterfall, the band plan and activity meter (all derived from
+  // S.span), scales the scan step, and re-voices the live dongle.
+
+  const SPANS = [24000, 48000, 96000];
+  let spanIdx = 1;
+
+  function applySpan() {
+    S.span = SPANS[spanIdx % SPANS.length];
+    elZoomBtn.textContent = (S.span / 1000) + 'k';
+    if (ctx) liveK = calcK();
+    if (S.source === 'rtl' && ws && ws.readyState === 1) sendCmd(0x02, liveK * S.span);
+    resize();
+    needDraw = true;
+  }
+
+  elZoomBtn.addEventListener('click', () => {
+    spanIdx = (spanIdx + 1) % SPANS.length;
+    applySpan();
+  });
+
   function defaultBw(mode) {
     switch (mode) {
       case 'CW': return 300;
@@ -361,6 +384,7 @@
   const elPeakBtn = $('peakBtn');
   const elSmHistBtn = $('smHistBtn');
   const elSmHist = $('smHist');
+  const elZoomBtn = $('zoomBtn');
   const elClipList = $('clipList');
   const elClipsModal = $('clipsModal');
   const elScanBtn = $('scanBtn');
@@ -504,7 +528,7 @@
         outHP.connect(outLP);
         outLP.connect(outGain);
         outGain.connect(ctx.destination);
-        S.span = ctx.sampleRate || 48000;
+        S.span = SPANS[spanIdx];
         liveK = calcK();
         applySource();
         if (S.source === 'rtl') {
@@ -1092,6 +1116,11 @@
     drawKnob();
     needDraw = true;
     if (typeof dwTouched === 'function') dwTouched();
+  }
+
+  // the scan step follows the span: a narrow window steps more finely
+  function scanStep() {
+    return Math.max(1000, Math.round(S.span / 8));
   }
 
   // ------------------------------------------------------------------ dual watch
@@ -2325,7 +2354,6 @@
 
   // ---- scan ----
 
-  const SCAN_STEP = 5000;        // Hz per step
   const SCAN_DWELL = 220;        // ms before stepping on
   const SCAN_HOLD = 700;         // ms a signal must stay above threshold
 
@@ -2459,7 +2487,7 @@
     const now = Date.now();
     if (now < scanNextStep) return;
     const b = BANDS[S.bandIdx];
-    let next = S.dial + scanDir * SCAN_STEP;
+    let next = S.dial + scanDir * scanStep();
     if (next > b.hi) next = b.lo;
     else if (next < b.lo) next = b.hi;
     setDial(next);
@@ -3996,6 +4024,7 @@
   buildChips();
   syncBwSlider();
   renderReadout();
+  applySpan();
   resize();
   draw();
   requestAnimationFrame(loop);
