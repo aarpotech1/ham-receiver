@@ -16,6 +16,7 @@
     <div class="brand">HAM<span>RECEIVER</span></div>
     <div class="head-right">
       <button id="memBtn" class="power">MEM</button>
+      <button id="galBtn" class="power">SNAPS</button>
       <button id="shareBtn" class="power">SHARE</button>
       <button id="nightBtn" class="power">NIGHT</button>
       <button id="sourceBtn" class="power">SIM</button>
@@ -111,6 +112,7 @@
     <button id="recBtn" class="chip">REC</button>
     <button id="clipsBtn" class="chip">CLIPS</button>
     <button id="peakBtn" class="chip">PEAKS</button>
+    <button id="shotBtn" class="chip">SNAP</button>
     <span id="nchInfo" class="proc-info">notch off</span>
   </section>
 
@@ -130,6 +132,16 @@
     <div class="modal-actions">
       <button id="entryCancel">Cancel</button>
       <button id="entryOk" class="primary">Tune</button>
+    </div>
+  </div>
+</div>
+
+<div id="galModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Snapshots</div>
+    <div id="shotList" class="shot-list"></div>
+    <div class="modal-actions">
+      <button id="galClose">Done</button>
     </div>
   </div>
 </div>

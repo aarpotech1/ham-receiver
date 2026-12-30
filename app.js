@@ -261,6 +261,10 @@
   const elShareModal = $('shareModal');
   const elShareText = $('shareText');
   const elNightBtn = $('nightBtn');
+  const elShotBtn = $('shotBtn');
+  const elGalBtn = $('galBtn');
+  const elGalModal = $('galModal');
+  const elShotList = $('shotList');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -2443,6 +2447,112 @@
   try {
     setNight(localStorage.getItem(NIGHT_KEY) === '1', false);
   } catch (e) { /* storage may be off */ }
+
+  // ---- waterfall snapshots ----
+
+  const MAX_SHOTS = 12;
+  let shots = [];
+
+  // Compose the current panadapter and waterfall into one PNG image.
+  function captureSnapshot() {
+    if (!panW || !panH || !fallW || !fallH) return;
+    draw();   // make sure the canvases hold the latest frame
+    const gap = 2;
+    const out = document.createElement('canvas');
+    out.width = Math.max(panW, fallW);
+    out.height = panH + gap + fallH;
+    const g = out.getContext('2d');
+    g.fillStyle = nightMode ? '#030000' : '#04070b';
+    g.fillRect(0, 0, out.width, out.height);
+    g.drawImage(elPan, 0, 0);
+    g.drawImage(elFall, 0, panH + gap);
+    const url = out.toDataURL('image/png');
+    const now = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const clock = p(now.getHours()) + ':' + p(now.getMinutes()) + ':' + p(now.getSeconds());
+    shots.unshift({
+      url,
+      f: S.dial,
+      band: BANDS[S.bandIdx].name,
+      mode: S.mode,
+      when: Date.now(),
+      clock,
+    });
+    if (shots.length > MAX_SHOTS) shots.length = MAX_SHOTS;
+    if (!elGalModal.classList.contains('hidden')) renderShots();
+    flashShotBtn();
+  }
+
+  let shotFlashTimer = 0;
+  function flashShotBtn() {
+    elShotBtn.textContent = 'SAVED';
+    elShotBtn.classList.add('on');
+    clearTimeout(shotFlashTimer);
+    shotFlashTimer = setTimeout(() => {
+      elShotBtn.textContent = 'SNAP';
+      elShotBtn.classList.remove('on');
+    }, 900);
+  }
+
+  function renderShots() {
+    elShotList.innerHTML = '';
+    if (!shots.length) {
+      const empty = document.createElement('div');
+      empty.className = 'log-empty';
+      empty.textContent = 'No snapshots yet — tap SNAP in the control bar to capture what the scope is showing.';
+      elShotList.appendChild(empty);
+      return;
+    }
+    shots.forEach((shot, i) => {
+      const card = document.createElement('div');
+      card.className = 'shot-card';
+
+      const img = document.createElement('img');
+      img.src = shot.url;
+      img.alt = shot.band + ' ' + formatMHz(shot.f) + ' MHz ' + shot.mode;
+
+      const meta = document.createElement('span');
+      meta.className = 'shot-meta';
+      meta.textContent = shot.band + ' · ' + formatMHz(shot.f) + ' MHz · ' + shot.mode + ' · ' + shot.clock;
+
+      const btns = document.createElement('div');
+      btns.className = 'shot-btns';
+      const dl = document.createElement('button');
+      dl.textContent = 'SAVE';
+      dl.addEventListener('click', () => downloadShot(i));
+      const del = document.createElement('button');
+      del.textContent = 'DEL';
+      del.addEventListener('click', () => {
+        shots.splice(i, 1);
+        renderShots();
+      });
+      btns.appendChild(dl);
+      btns.appendChild(del);
+
+      card.appendChild(img);
+      card.appendChild(meta);
+      card.appendChild(btns);
+      elShotList.appendChild(card);
+    });
+  }
+
+  function downloadShot(i) {
+    const shot = shots[i];
+    if (!shot) return;
+    const a = document.createElement('a');
+    a.href = shot.url;
+    a.download = 'snapshot_' + shot.band + '_' + shot.f + 'Hz_' + shot.mode + '.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  elShotBtn.addEventListener('click', captureSnapshot);
+  elGalBtn.addEventListener('click', () => {
+    renderShots();
+    elGalModal.classList.remove('hidden');
+  });
+  $('galClose').addEventListener('click', () => elGalModal.classList.add('hidden'));
 
   // ---- share ----
 
