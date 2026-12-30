@@ -477,6 +477,7 @@
   const elSetLoCutVal = $('setLoCutVal');
   const elSetHiCutVal = $('setHiCutVal');
   const elSetOutCalVal = $('setOutCalVal');
+  const elSetWfMap = $('setWfMap');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -1607,7 +1608,7 @@
 
     // ---- waterfall ----
     if (spec && fallW && fallH && fallImg) {
-      const lut = nightMode ? nightLut() : LUT;
+      const lut = currentLut();
       const d = fallImg.data;
       if (fallH > 1) d.copyWithin(fallW * 4, 0, (fallH - 1) * fallW * 4);
       const scale = 255 / (DB_MAX - DB_MIN);
@@ -1700,6 +1701,55 @@
   }
 
   const PAL = () => (nightMode ? NIGHT : DAY);
+
+  // ---- waterfall colour maps ----
+  //
+  // map: 'rainbow' (default), 'grey' (monochrome) or 'amber' (amber on black,
+  // high contrast). The night-vision mode keeps its own red ramp unless the
+  // user picked a map other than the default; the pick is remembered.
+
+  let LUT_GREY = null;
+  let LUT_AMBER = null;
+  let waterfallMap = 'rainbow';   // mirrored from settings.wfMap
+
+  function greyLut() {
+    if (LUT_GREY) return LUT_GREY;
+    const lut = new Uint8Array(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      const v = Math.round(Math.pow(i / 255, 0.85) * 255);
+      lut[i * 3] = v; lut[i * 3 + 1] = v; lut[i * 3 + 2] = v;
+    }
+    LUT_GREY = lut;
+    return lut;
+  }
+
+  function amberLut() {
+    if (LUT_AMBER) return LUT_AMBER;
+    const lut = new Uint8Array(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      // black -> deep amber -> bright amber -> pale yellow
+      const r = Math.round(255 * Math.min(1, Math.pow(t, 0.75) * 1.15));
+      const g = Math.round(180 * Math.pow(t, 1.15));
+      const b = Math.round(60 * Math.pow(t, 4.0));
+      lut[i * 3] = r; lut[i * 3 + 1] = g; lut[i * 3 + 2] = b;
+    }
+    LUT_AMBER = lut;
+    return lut;
+  }
+
+  // the map in force right now
+  function currentLut() {
+    if (waterfallMap === 'grey') return greyLut();
+    if (waterfallMap === 'amber') return amberLut();
+    return nightMode ? nightLut() : LUT;
+  }
+
+  function waterfallMapLabel() {
+    if (waterfallMap === 'grey') return 'GREY';
+    if (waterfallMap === 'amber') return 'AMBER';
+    return 'RAINBOW';
+  }
 
   // ---- one-minute peak memory ----
   //
@@ -3370,7 +3420,7 @@
   const SET_KEY = 'displaySettings.v1';
   // fs: s|m|l text size; toneLo/toneHi: output low-cut/high-cut in Hz;
   // outCal: audio output calibration multiplier (1 = unity)
-  const settings = { fs: 'm', awake: false, flash: true, toneLo: 40, toneHi: 3400, outCal: 1 };
+  const settings = { fs: 'm', awake: false, flash: true, toneLo: 40, toneHi: 3400, outCal: 1, wfMap: 'rainbow' };
   const TONE_LO_MAX = 800, TONE_HI_MIN = 1200, TONE_HI_MAX = 3500;
 
   function loadSettings() {
@@ -3385,6 +3435,7 @@
       if (isFinite(o.toneLo)) settings.toneLo = Math.max(0, Math.min(TONE_LO_MAX, Math.round(o.toneLo)));
       if (isFinite(o.toneHi)) settings.toneHi = Math.max(TONE_HI_MIN, Math.min(TONE_HI_MAX, Math.round(o.toneHi)));
       if (isFinite(o.outCal)) settings.outCal = Math.max(0, Math.min(2, Number(o.outCal)));
+      if (o.wfMap === 'rainbow' || o.wfMap === 'grey' || o.wfMap === 'amber') settings.wfMap = o.wfMap;
     } catch (e) { /* storage may be off */ }
   }
 
@@ -3429,6 +3480,7 @@
     elSetLoCutVal.textContent = settings.toneLo + ' Hz';
     elSetHiCutVal.textContent = (settings.toneHi / 1000).toFixed(2) + ' kHz';
     elSetOutCalVal.textContent = Math.round(settings.outCal * 100) + '%';
+    elSetWfMap.textContent = waterfallMapLabel();
   }
 
   // push the tone settings into the live Web Audio output chain
@@ -3475,6 +3527,16 @@
     setSettings();
   });
 
+  // waterfall colour map: cycle rainbow -> grey -> amber
+  const WF_MAPS = ['rainbow', 'grey', 'amber'];
+  elSetWfMap.addEventListener('click', () => {
+    const i = WF_MAPS.indexOf(settings.wfMap);
+    settings.wfMap = WF_MAPS[(i + 1) % WF_MAPS.length];
+    waterfallMap = settings.wfMap;
+    setSettings();
+    needDraw = true;
+  });
+
   // re-acquire the wake lock when the page comes back
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && settings.awake) applyWakeLock();
@@ -3500,6 +3562,7 @@
     }
     drawKnob();
     needDraw = true;
+    if (fallW && fallH) needDraw = true;
   }
 
   elNightBtn.addEventListener('click', () => setNight(!nightMode, true));
@@ -4015,6 +4078,7 @@
   loadHotlist();
   refreshCwHighlight();
   loadSettings();
+  waterfallMap = settings.wfMap;
   updateSettingsUI();
   applyToneAudio();
   loadAtimer();
