@@ -432,6 +432,8 @@
   const elDwS = $('dwS');
   const elDwClear = $('dwClear');
   const elDwBtn = $('dwBtn');
+  const elHelpBtn = $('helpBtn');
+  const elHelpModal = $('helpModal');
   const elSetBtn = $('setBtn');
   const elSetModal = $('setModal');
   const elSetFsSm = $('setFsSm');
@@ -1162,6 +1164,11 @@
   elDwBtn.addEventListener('click', () => {
     if (dwSlotB) dwClearB(); else dwStoreB();
   });
+
+  // ---- help sheet ----
+
+  elHelpBtn.addEventListener('click', () => elHelpModal.classList.remove('hidden'));
+  $('helpClose').addEventListener('click', () => elHelpModal.classList.add('hidden'));
 
   // while dual watch is on, keep the probe pointed at the other slot and
   // refresh the strip's labels whenever the dial is tuned by hand

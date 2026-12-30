@@ -318,6 +318,36 @@ header {
   text-overflow: ellipsis;
 }
 
+/* ---------- help sheet ---------- */
+
+.help-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 56vh;
+  overflow-y: auto;
+}
+.help-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--amber);
+  border-radius: 0 6px 6px 0;
+  background: var(--panel-2);
+}
+.help-k {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: var(--amber);
+}
+.help-v {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
 /* ---------- alert timer ---------- */
 
 #atimerTime, #atimerThr {

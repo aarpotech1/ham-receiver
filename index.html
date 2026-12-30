@@ -22,6 +22,7 @@
       <button id="galBtn" class="power">SNAPS</button>
       <button id="hotBtn" class="power">HOT</button>
       <button id="setBtn" class="power">SET</button>
+      <button id="helpBtn" class="power">?</button>
       <button id="shareBtn" class="power">SHARE</button>
       <button id="nightBtn" class="power">NIGHT</button>
       <button id="sourceBtn" class="power">SIM</button>
@@ -237,6 +238,24 @@
     <div class="modal-hint">Paste this into another copy's frequency box — it opens straight into the same frequency, mode and filter. It also works as a QR code.</div>
     <div class="modal-actions">
       <button id="shareClose">Done</button>
+    </div>
+  </div>
+</div>
+
+<div id="helpModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">How to use the receiver</div>
+    <div class="help-list">
+      <div class="help-row"><span class="help-k">SCOPE</span><span class="help-v">Panadapter, waterfall, audio strip and band plan. Tap to tune, drag sideways to spin the dial, drag the audio strip to place the notch.</span></div>
+      <div class="help-row"><span class="help-k">TUNING</span><span class="help-v">Type a frequency (7.185 MHz or 7185 kHz) in the big readout. Band chips jump bands; mode chips pick LSB/USB/CW/AM/FM; the − / + stepper and rotary knob turn the dial; the knob's readout shows distance from band centre.</span></div>
+      <div class="help-row"><span class="help-k">AUDIO</span><span class="help-v">NR toggles noise reduction; NOTCH places a notch on a signal or carrier; SNAP saves a snapshot; PEAKS keeps one-minute peak markers; REC records audio, SCHED sets a timed recording, CLIPS opens the recordings (play, speed, download, delete).</span></div>
+      <div class="help-row"><span class="help-k">SCAN / ALERT</span><span class="help-v">SCAN steps the band and stops on a signal above the threshold; ALERT chimes, flashes and shows a banner when a signal holds above its threshold; TIMER arms that alert later; DUAL keeps a second frequency with its own mode and filter.</span></div>
+      <div class="help-row"><span class="help-k">RECORDING</span><span class="help-v">REC captures the demodulated audio; SCHED records at a set time and length; CLIPS lists them, plays them back with a scrubbable player and speed chip, and lets you download or delete.</span></div>
+      <div class="help-row"><span class="help-k">MEMORIES</span><span class="help-v">MEM saves the current frequency, mode and filter as a named channel and recalls it with one tap; SNAPS keeps waterfall images; HOT keeps a wanted-callsign hotlist that is highlighted in the CW panel.</span></div>
+      <div class="help-row"><span class="help-k">SOURCES</span><span class="help-v">SIM uses the built-in simulated bands (with noise, signal, gain, ppm controls). RTL connects a live rtl_tcp dongle over a WebSocket, with dongle gain, ppm and bias-T settings. The simulated source has a crystal error field.</span></div>
+    </div>
+    <div class="modal-actions">
+      <button id="helpClose">Got it</button>
     </div>
   </div>
 </div>
