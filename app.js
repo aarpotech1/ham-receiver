@@ -144,6 +144,101 @@
   const MODES = ['LSB', 'USB', 'CW', 'AM', 'FM'];
   const STEPS = [10, 100, 1000, 10000];
 
+  // ---- band activity meter ------------------------------------------------
+  //
+  // The selected band is cut into ten segments. Signal energy per segment is
+  // accumulated from the live panadapter data (spectrum, or the audio strip
+  // in AM/FM where the carrier carries no audio) and drawn as a small bar
+  // strip under the panadapter, green at the bottom to amber for the busiest.
+
+  const ACT_SEGMENTS = 10;
+  let actEnergy = new Float32Array(ACT_SEGMENTS);   // sum of linear power this window
+  let actWinCounts = new Int32Array(ACT_SEGMENTS);  // bins seen this window
+  let actSmooth = new Float32Array(ACT_SEGMENTS);
+  let actBars = [];
+
+  function initActivityBars() {
+    const host = $('bandActBars');
+    host.innerHTML = '';
+    actBars = [];
+    for (let i = 0; i < ACT_SEGMENTS; i++) {
+      const cell = document.createElement('i');
+      const fill = document.createElement('b');
+      cell.appendChild(fill);
+      host.appendChild(cell);
+      actBars.push(fill);
+    }
+  }
+
+  // Band the activity meter is watching: the selected band in simulated mode,
+  // or the band the live dongle's centre frequency sits in.
+  function activityBand() {
+    if (S.source !== 'rtl') return BANDS[S.bandIdx];
+    for (let i = 0; i < BANDS.length; i++) {
+      if (S.fc >= BANDS[i].lo && S.fc <= BANDS[i].hi) return BANDS[i];
+    }
+    return null;
+  }
+
+  // Add one frame's spectrum (1024 bins across S.span, centred on S.fc) to
+  // the per-segment energy tally.
+  function activityAccumulate(spec, band) {
+    if (!spec) return;
+    const N = spec.length;
+    const span = S.span;
+    const fcStart = S.fc - span / 2;
+    const bandSpan = Math.max(1, band.hi - band.lo);
+    const segHz = bandSpan / ACT_SEGMENTS;
+    for (let i = 0; i < N; i++) {
+      const f = fcStart + (i / N) * span;
+      if (f < band.lo || f >= band.hi) continue;
+      const seg = Math.min(ACT_SEGMENTS - 1, Math.floor((f - band.lo) / segHz));
+      actEnergy[seg] += Math.pow(10, spec[i] / 10);
+      actWinCounts[seg]++;
+    }
+  }
+
+  function activityFlush() {
+    const band = activityBand();
+    const counts = actWinCounts;
+    if (!band) { actEnergy.fill(0); counts.fill(0); return; }
+
+    // one sample per segment: mean linear power per bin, in dB
+    const segDb = [];
+    let lo = Infinity, hi = -Infinity, seen = 0;
+    for (let s = 0; s < ACT_SEGMENTS; s++) {
+      const c = counts[s];
+      const db = c > 0 ? 10 * Math.log10((actEnergy[s] / c) + 1e-14) : -100;
+      segDb.push(db);
+      if (c > 0) {
+        seen++;
+        if (db < lo) lo = db;
+        if (db > hi) hi = db;
+      }
+      actEnergy[s] = 0;
+      counts[s] = 0;
+    }
+    if (!seen) return;
+
+    // map this window's quiet-to-busy range onto 0..1, so the busiest
+    // segment fills its bar and the floor stays low
+    const range = Math.max(3, hi - lo);
+    let max = 0;
+    for (let s = 0; s < ACT_SEGMENTS; s++) {
+      const norm = Math.max(0, Math.min(1, (segDb[s] - lo) / range));
+      actSmooth[s] += (norm - actSmooth[s]) * 0.3;
+      if (actSmooth[s] > max) max = actSmooth[s];
+    }
+    for (let s = 0; s < ACT_SEGMENTS; s++) {
+      const fill = actBars[s];
+      if (!fill) continue;
+      const h = max > 0.02 ? actSmooth[s] / max : 0;
+      fill.style.height = (Math.round(h * 100) + '%');
+    }
+  }
+
+  initActivityBars();
+
   function defaultBw(mode) {
     switch (mode) {
       case 'CW': return 300;
@@ -1044,6 +1139,17 @@
     }
     latestSpec = m.spec;
     meterS = m.s;
+    // band activity meter: accumulate the panadapter data and flush on a
+    // short cadence so the bars move smoothly rather than per frame
+    if (m.spec && S.powered) {
+      const ab = activityBand();
+      if (ab) activityAccumulate(m.spec, ab);
+      const now = performance.now();
+      if (now - actLast >= 250) {
+        actLast = now;
+        activityFlush();
+      }
+    }
     if (scanning) scanMeter(m.s);
     if (alertArmed) alertMeter(m.s);
     if (rstMeasuring) rstSample(m.s);
