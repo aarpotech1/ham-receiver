@@ -1108,6 +1108,16 @@ input[type="range"]::-moz-range-thumb {
 #etherBox.hidden { display: none; }
 #etherBox .dsg-slider span:last-child { min-width: 38px; }
 
+/* ---------- S-meter history ---------- */
+
+.sm-hist {
+  display: block;
+  width: 110px;
+  height: 26px;
+  margin-top: 3px;
+}
+.sm-hist.hidden { display: none; }
+
 /* ---------- band activity meter ---------- */
 
 .band-act {

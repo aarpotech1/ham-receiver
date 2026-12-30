@@ -359,6 +359,8 @@
   const elRecBtn = $('recBtn');
   const elClipsBtn = $('clipsBtn');
   const elPeakBtn = $('peakBtn');
+  const elSmHistBtn = $('smHistBtn');
+  const elSmHist = $('smHist');
   const elClipList = $('clipList');
   const elClipsModal = $('clipsModal');
   const elScanBtn = $('scanBtn');
@@ -1379,6 +1381,80 @@
     needDraw = true;
   }
 
+  // ---- S-meter history plot ----
+  //
+  // A short strip under the S-meter that keeps the last minute of readings
+  // (one point per half-second) so steady signals, fades and peaks are
+  // visible at a glance. Toggled from the control bar; turning it on starts
+  // a fresh plot.
+
+  const SM_HIST_POINTS = 120;      // 60 s at 500 ms per point
+  const SM_HIST_MS = 500;
+  let smHistOn = false;
+  let smHist = new Float32Array(SM_HIST_POINTS);
+  let smHistCount = 0;
+  let smHistLast = 0;
+  const smHistCtx = elSmHist.getContext('2d');
+
+  function smHistClear() {
+    smHist.fill(0);
+    smHistCount = 0;
+    smHistLast = 0;
+    drawSmHist();
+  }
+
+  function smHistSample(s) {
+    if (!smHistOn) return;
+    const now = performance.now();
+    if (now - smHistLast < SM_HIST_MS) return;
+    smHistLast = now;
+    // shift left by one and append
+    smHist.copyWithin(0, 1);
+    smHist[SM_HIST_POINTS - 1] = s;
+    if (smHistCount < SM_HIST_POINTS) smHistCount++;
+    drawSmHist();
+  }
+
+  function drawSmHist() {
+    const w = 110, h = 26;
+    if (elSmHist.width !== w * 2) { elSmHist.width = w * 2; elSmHist.height = h * 2; smHistCtx.scale(2, 2); }
+    const c = smHistCtx;
+    c.clearRect(0, 0, w, h);
+    c.fillStyle = nightMode ? '#030000' : '#04070b';
+    c.fillRect(0, 0, w, h);
+    const C = PAL();
+    // S9 reference line
+    const s9y = h - (9 / 30) * (h - 2) - 1;
+    c.strokeStyle = 'rgba(120, 150, 180, 0.35)';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(0, Math.round(s9y) + 0.5);
+    c.lineTo(w, Math.round(s9y) + 0.5);
+    c.stroke();
+
+    if (smHistCount < 2) return;
+    const start = SM_HIST_POINTS - smHistCount;
+    c.beginPath();
+    for (let i = start; i < SM_HIST_POINTS; i++) {
+      const x = ((i - start) / (SM_HIST_POINTS - 1)) * w;
+      const v = Math.max(0, Math.min(30, smHist[i]));
+      const y = h - 1 - (v / 30) * (h - 2);
+      if (i === start) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.strokeStyle = C.curve;
+    c.lineWidth = 1.2;
+    c.stroke();
+  }
+
+  function setSmHist(on) {
+    smHistOn = !!on;
+    elSmHistBtn.classList.toggle('on', smHistOn);
+    elSmHist.classList.toggle('hidden', !smHistOn);
+    smHistClear();
+  }
+
+  elSmHistBtn.addEventListener('click', () => setSmHist(!smHistOn));
+
   function updateMeter(s) {
     const frac = s <= 9 ? Math.max(0, s) / 9 * 0.6 : Math.min(1, 0.6 + ((s - 9) / 18) * 0.4);
     elMeterFill.style.width = (frac * 100).toFixed(1) + '%';
@@ -1387,6 +1463,7 @@
     else if (s < 9.5) txt = 'S ' + Math.max(1, Math.round(s));
     else txt = 'S9+' + Math.max(0, Math.round((s - 9) * 6));
     elMeterText.textContent = txt;
+    smHistSample(s);
   }
 
   function niceStep(x) {

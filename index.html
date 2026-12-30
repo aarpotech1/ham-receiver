@@ -41,6 +41,7 @@
       <div class="smeter">
         <div class="smeter-bar"><div class="smeter-fill" id="smeterFill"></div></div>
         <div class="smeter-text" id="smeterText">S --</div>
+        <canvas id="smHist" class="sm-hist hidden" width="110" height="26" aria-label="Signal strength history"></canvas>
       </div>
       <div class="mode-line"><span id="bandName">40m</span> · <span id="modeName">LSB</span> · <span id="bwName">2.4k</span></div>
     </div>
@@ -161,6 +162,7 @@
     <button id="schedBtn" class="chip">SCHED</button>
     <button id="clipsBtn" class="chip">CLIPS</button>
     <button id="peakBtn" class="chip">PEAKS</button>
+    <button id="smHistBtn" class="chip">HIST</button>
     <button id="shotBtn" class="chip">SNAP</button>
     <span id="nchInfo" class="proc-info">notch off</span>
   </section>
