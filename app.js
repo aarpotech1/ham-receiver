@@ -146,6 +146,11 @@
   const elRtlPort = $('rtlPort');
   const elRtlConnect = $('rtlConnect');
   const elRtlStatus = $('rtlStatus');
+  const elMemBtn = $('memBtn');
+  const elMemModal = $('memModal');
+  const elMemName = $('memName');
+  const elMemWhat = $('memWhat');
+  const elMemList = $('memList');
 
   const panCtx = elPan.getContext('2d');
   const fallCtx = elFall.getContext('2d');
@@ -370,6 +375,138 @@
     setStatus('Using the simulated band', '');
   }
 
+  // ------------------------------------------------------------------ memories
+
+  const MEM_KEY = 'memories.v1';
+  let memories = [];
+
+  function formatBw(bw) {
+    return bw >= 1000 ? (bw / 1000).toFixed(1) + 'k' : bw + ' Hz';
+  }
+
+  function defaultMemName(f, mode) {
+    const b = BANDS.find((x) => f >= x.lo && f <= x.hi);
+    return [b ? b.name : '', formatMHz(f) + ' MHz', mode].filter(Boolean).join(' ');
+  }
+
+  function clampBw(mode, bw) {
+    const [lo, hi] = bwRange(mode);
+    const v = Math.round(Number(bw) || defaultBw(mode));
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function loadMemories() {
+    memories = [];
+    try {
+      const raw = localStorage.getItem(MEM_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return;
+      memories = arr
+        .filter((m) => m && typeof m.f === 'number' && isFinite(m.f) && m.f > 0)
+        .map((m) => {
+          const mode = MODES.indexOf(m.mode) >= 0 ? m.mode : 'USB';
+          return {
+            name: String(m.name || '').slice(0, 40) || defaultMemName(m.f, mode),
+            f: Math.round(m.f),
+            mode,
+            bw: clampBw(mode, m.bw),
+          };
+        });
+    } catch (e) {
+      memories = [];
+    }
+  }
+
+  function persistMemories() {
+    try {
+      localStorage.setItem(MEM_KEY, JSON.stringify(memories));
+    } catch (e) { /* storage may be off */ }
+  }
+
+  function renderMemories() {
+    elMemList.innerHTML = '';
+    if (!memories.length) {
+      const empty = document.createElement('div');
+      empty.className = 'mem-empty';
+      empty.textContent = 'No memories yet — tune to a signal and save it here.';
+      elMemList.appendChild(empty);
+      return;
+    }
+    memories.forEach((m, i) => {
+      const row = document.createElement('div');
+      row.className = 'mem-row';
+
+      const go = document.createElement('button');
+      go.className = 'mem-go';
+      const nm = document.createElement('span');
+      nm.className = 'mem-name';
+      nm.textContent = m.name;
+      const sub = document.createElement('span');
+      sub.className = 'mem-sub';
+      sub.textContent = formatMHz(m.f) + ' MHz · ' + m.mode + ' · ' + formatBw(m.bw);
+      go.appendChild(nm);
+      go.appendChild(sub);
+      go.addEventListener('click', () => {
+        recallMemory(i);
+        closeMemories();
+      });
+
+      const del = document.createElement('button');
+      del.className = 'mem-del';
+      del.textContent = '✕';
+      del.setAttribute('aria-label', 'Delete ' + m.name);
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        memories.splice(i, 1);
+        persistMemories();
+        renderMemories();
+      });
+
+      row.appendChild(go);
+      row.appendChild(del);
+      elMemList.appendChild(row);
+    });
+  }
+
+  function recallMemory(i) {
+    const m = memories[i];
+    if (!m) return;
+    const idx = BANDS.findIndex((b) => m.f >= b.lo && m.f <= b.hi);
+    if (idx >= 0) S.bandIdx = idx;
+    S.mode = m.mode;
+    S.bw = clampBw(m.mode, m.bw);
+    S.dial = m.f;
+    S.fc = m.f;
+    syncAll();
+    tuneDongle();
+    refreshChips();
+    syncBwSlider();
+    renderReadout();
+    needDraw = true;
+  }
+
+  function saveCurrentMemory() {
+    const typed = elMemName.value.trim();
+    const name = (typed || defaultMemName(S.dial, S.mode)).slice(0, 40);
+    memories.unshift({ name, f: S.dial, mode: S.mode, bw: S.bw });
+    persistMemories();
+    elMemName.value = '';
+    renderMemories();
+    elMemName.blur();
+  }
+
+  function openMemories() {
+    elMemWhat.textContent = formatHz(S.dial) + ' · ' + S.mode + ' · ' + formatBw(S.bw);
+    renderMemories();
+    elMemModal.classList.remove('hidden');
+  }
+
+  function closeMemories() {
+    elMemModal.classList.add('hidden');
+    elMemName.blur();
+  }
+
   // ------------------------------------------------------------------ display
 
   function formatHz(f) {
@@ -384,7 +521,7 @@
     const b = BANDS[S.bandIdx];
     elBandName.textContent = b.name;
     elModeName.textContent = S.mode;
-    elBwName.textContent = S.bw >= 1000 ? (S.bw / 1000).toFixed(1) + 'k' : S.bw + ' Hz';
+    elBwName.textContent = formatBw(S.bw);
   }
 
   function buildChips() {
@@ -752,6 +889,15 @@
     renderReadout();
   });
 
+  // ---- memories ----
+
+  elMemBtn.addEventListener('click', openMemories);
+  $('memClose').addEventListener('click', closeMemories);
+  $('memSave').addEventListener('click', saveCurrentMemory);
+  elMemName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveCurrentMemory();
+  });
+
   // ---- source picker ----
 
   elSourceBtn.addEventListener('click', () => {
@@ -830,6 +976,7 @@
     elRtlPort.value = localStorage.getItem('rtlPort') || '1234';
   } catch (e) { /* storage may be off */ }
   refreshSourceUI();
+  loadMemories();
 
   buildChips();
   syncBwSlider();

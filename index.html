@@ -15,6 +15,7 @@
   <header>
     <div class="brand">HAM<span>RECEIVER</span></div>
     <div class="head-right">
+      <button id="memBtn" class="power">MEM</button>
       <button id="sourceBtn" class="power">SIM</button>
       <button id="power" class="power">POWER</button>
     </div>
@@ -70,6 +71,21 @@
     <div class="modal-actions">
       <button id="entryCancel">Cancel</button>
       <button id="entryOk" class="primary">Tune</button>
+    </div>
+  </div>
+</div>
+
+<div id="memModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Memories</div>
+    <div class="mem-save">
+      <input id="memName" type="text" placeholder="Name this channel" autocomplete="off" spellcheck="false">
+      <button id="memSave" class="primary">Save</button>
+    </div>
+    <div class="modal-hint">Saves <span id="memWhat">8.000.000 MHz · USB</span></div>
+    <div id="memList" class="mem-list"></div>
+    <div class="modal-actions">
+      <button id="memClose">Done</button>
     </div>
   </div>
 </div>
