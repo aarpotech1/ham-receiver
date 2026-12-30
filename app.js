@@ -243,6 +243,13 @@
   const elDsgPpm = $('dsgPpm');
   const elDsgBias = $('dsgBias');
   const elDsgStatus = $('dsgStatus');
+  const elEtherBox = $('etherBox');
+  const elEthNoise = $('ethNoise');
+  const elEthSig = $('ethSig');
+  const elEthGain = $('ethGain');
+  const elEthNoiseVal = $('ethNoiseVal');
+  const elEthSigVal = $('ethSigVal');
+  const elEthGainVal = $('ethGainVal');
   const elKnob = $('knob');
   const elKnobPos = $('knobPos');
   const elLogCapBtn = $('logCapBtn');
@@ -327,6 +334,7 @@
     post({ type: 'squelch', thresh: squelchThresh(), db: squelchDb() });
     post({ type: 'notch', on: S.nch, f: S.nchF });
     post({ type: 'nr', on: S.nr });
+    pushEther();
   }
 
   function squelchThresh() {
@@ -387,6 +395,7 @@
     elRtlConnect.textContent = live ? 'Disconnect' : 'Connect';
     elRtlConnect.classList.toggle('on', live);
     elDsgOpen.classList.toggle('hidden', !live);
+    elEtherBox.classList.toggle('hidden', live);
   }
 
   function connectRtl() {
@@ -486,6 +495,45 @@
     if (node) applySource();
     setStatus('Using the simulated band', '');
   }
+
+  // ------------------------------------------------------------------ ether controls
+
+  // Simulated-source front end: band noise, station strength and gain before
+  // the demodulator. Sliders are 0..100 with 50 as unity.
+  const ether = { noise: 1, sig: 1, gain: 1 };
+
+  function sliderToScale(v) {
+    return Math.pow(v / 50, 2);      // 0 -> 0, 50 -> 1x, 100 -> 4x
+  }
+
+  function fmtScale(v) {
+    return v >= 10 ? v.toFixed(0) + '×' : v.toFixed(1) + '×';
+  }
+
+  function pushEther() {
+    post({ type: 'ether', noise: ether.noise, sig: ether.sig, gain: ether.gain });
+  }
+
+  function updateEtherUI() {
+    elEthNoise.value = String(Math.round(50 * Math.sqrt(ether.noise)));
+    elEthSig.value = String(Math.round(50 * Math.sqrt(ether.sig)));
+    elEthGain.value = String(Math.round(50 * Math.sqrt(ether.gain)));
+    elEthNoiseVal.textContent = fmtScale(ether.noise);
+    elEthSigVal.textContent = fmtScale(ether.sig);
+    elEthGainVal.textContent = fmtScale(ether.gain);
+    elEtherBox.classList.toggle('hidden', S.source !== 'sim');
+  }
+
+  function onEtherInput() {
+    ether.noise = sliderToScale(Number(elEthNoise.value));
+    ether.sig = sliderToScale(Number(elEthSig.value));
+    ether.gain = sliderToScale(Number(elEthGain.value));
+    updateEtherUI();
+    pushEther();
+  }
+  elEthNoise.addEventListener('input', onEtherInput);
+  elEthSig.addEventListener('input', onEtherInput);
+  elEthGain.addEventListener('input', onEtherInput);
 
   // ------------------------------------------------------------------ dongle settings
 
@@ -2297,6 +2345,7 @@
   loadMemories();
   loadDongleSettings();
   updateDsgUI();
+  updateEtherUI();
   updateProcUI();
   updateScanUI();
   updateAlertUI();

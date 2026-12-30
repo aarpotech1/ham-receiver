@@ -901,6 +901,15 @@ input[type="range"]::-moz-range-thumb {
 }
 .dsg-slider.dimmed { opacity: 0.45; }
 
+/* ---------- ether controls (simulated source) ---------- */
+
+#etherBox {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+#etherBox.hidden { display: none; }
+#etherBox .dsg-slider span:last-child { min-width: 38px; }
+
 /* ---------- memories ---------- */
 
 .mem-save {

@@ -204,6 +204,9 @@ class RadioProcessor extends AudioWorkletProcessor {
     // simulator
     this.stations = [];
     this.noiseAmp = 0.02;
+    this.simNoise = 1;   // band noise multiplier (ether controls)
+    this.simSig = 1;     // station strength multiplier
+    this.simGain = 1;    // front-end gain before the demodulator
     this.qrnLeft = 0;
     this.qrnAmp = 0;
 
@@ -390,6 +393,11 @@ class RadioProcessor extends AudioWorkletProcessor {
           this.flushRec();
           this.port.postMessage({ type: 'recEnd' });
         }
+        break;
+      case 'ether':
+        if (m.noise != null) this.simNoise = m.noise;
+        if (m.sig != null) this.simSig = m.sig;
+        if (m.gain != null) this.simGain = m.gain;
         break;
       default:
         break;
@@ -767,7 +775,8 @@ class RadioProcessor extends AudioWorkletProcessor {
 
   simulate(n) {
     const outI = this.bI, outQ = this.bQ, Fs = this.Fs;
-    const noise = this.noiseAmp;
+    const noise = this.noiseAmp * this.simNoise;
+    const sigScale = this.simSig;
     for (let i = 0; i < n; i++) {
       outI[i] = (Math.random() * 2 - 1) * noise;
       outQ[i] = (Math.random() * 2 - 1) * noise;
@@ -776,7 +785,7 @@ class RadioProcessor extends AudioWorkletProcessor {
     // static crashes (QRN)
     if (this.qrnLeft > 0) {
       for (let i = 0; i < n && this.qrnLeft > 0; i++) {
-        const v = (Math.random() * 2 - 1) * this.qrnAmp;
+        const v = (Math.random() * 2 - 1) * this.qrnAmp * this.simNoise;
         outI[i] += v;
         outQ[i] += v * 0.6;
         this.qrnAmp *= 0.9985;
@@ -790,7 +799,7 @@ class RadioProcessor extends AudioWorkletProcessor {
     for (let s = 0; s < this.stations.length; s++) {
       const st = this.stations[s];
       if (Math.abs(st.df) > Fs * 0.5 + 2500) continue;
-      const amp = st.amp;
+      const amp = st.amp * sigScale;
       const inc = st.df / Fs;
       const cm = Math.cos(2 * Math.PI * inc);
       const sm = Math.sin(2 * Math.PI * inc);
@@ -959,9 +968,10 @@ class RadioProcessor extends AudioWorkletProcessor {
     // ---- spectrum ring ----
     const sr = this.specRe, si = this.specIm;
     let sp = this.specPos;
+    const wg = this.live ? 1 : this.simGain;   // front-end gain shown on the scope
     for (let i = 0; i < n; i++) {
-      sr[sp] = this.bI[i];
-      si[sp] = this.bQ[i];
+      sr[sp] = this.bI[i] * wg;
+      si[sp] = this.bQ[i] * wg;
       if (++sp === FFT_N) {
         sp = 0;
         if ((++this.frameSkip & 1) === 0) this.sendFrame();
@@ -974,9 +984,11 @@ class RadioProcessor extends AudioWorkletProcessor {
     const cm = Math.cos(this.mixInc), sm = Math.sin(this.mixInc);
     let cr = this.cr, ci = this.ci, p1 = this.p1, w = 0;
     const bI = this.bI, bQ = this.bQ, d4i = this.d4i, d4q = this.d4q;
+    // front-end gain, applied before the demodulator (simulated source only)
+    const rfGain = this.live ? 1 : this.simGain;
 
     for (let i = 0; i < n; i++) {
-      const xi = bI[i], xq = bQ[i];
+      const xi = bI[i] * rfGain, xq = bQ[i] * rfGain;
       const zi = xi * cr - xq * ci;
       const zq = xi * ci + xq * cr;
       const ncr = cr * cm - ci * sm;
