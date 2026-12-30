@@ -445,6 +445,12 @@
   const elSetFsLg = $('setFsLg');
   const elSetAwake = $('setAwake');
   const elSetFlash = $('setFlash');
+  const elSetLoCut = $('setLoCut');
+  const elSetHiCut = $('setHiCut');
+  const elSetOutCal = $('setOutCal');
+  const elSetLoCutVal = $('setLoCutVal');
+  const elSetHiCutVal = $('setHiCutVal');
+  const elSetOutCalVal = $('setOutCalVal');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -460,6 +466,7 @@
 
   let ctx = null;
   let node = null;
+  let outHP = null, outLP = null, outGain = null;
 
   function post(msg) {
     if (node) node.port.postMessage(msg);
@@ -479,7 +486,22 @@
           outputChannelCount: [1],
         });
         node.port.onmessage = onFrame;
-        node.connect(ctx.destination);
+        // output chain: worklet -> high-pass (low-cut) -> low-pass (high-cut)
+        // -> calibration gain -> destination
+        outHP = ctx.createBiquadFilter();
+        outHP.type = 'highpass';
+        outHP.frequency.value = settings.toneLo;
+        outHP.Q.value = 0.707;
+        outLP = ctx.createBiquadFilter();
+        outLP.type = 'lowpass';
+        outLP.frequency.value = settings.toneHi;
+        outLP.Q.value = 0.707;
+        outGain = ctx.createGain();
+        outGain.gain.value = settings.outCal;
+        node.connect(outHP);
+        outHP.connect(outLP);
+        outLP.connect(outGain);
+        outGain.connect(ctx.destination);
         S.span = ctx.sampleRate || 48000;
         liveK = calcK();
         applySource();
@@ -1713,6 +1735,21 @@
       const x1 = ((S.nchF + half) / AUDIO_MAX) * w;
       audioCtx.fillStyle = AC.audioBand;
       audioCtx.fillRect(x0, 0, Math.max(2, x1 - x0), h);
+    }
+
+    // output tone band: dim what the low-cut and high-cut remove
+    if (settings.toneLo > 0 || settings.toneHi < AUDIO_MAX) {
+      const lx = (settings.toneLo / AUDIO_MAX) * w;
+      const hx = (settings.toneHi / AUDIO_MAX) * w;
+      audioCtx.fillStyle = AC.audioBand;
+      if (lx > 0) audioCtx.fillRect(0, 0, lx, h);
+      if (hx < w) audioCtx.fillRect(hx, 0, w - hx, h);
+      audioCtx.strokeStyle = AC.audioNotch;
+      audioCtx.lineWidth = 1;
+      audioCtx.beginPath();
+      audioCtx.moveTo(Math.round(lx) + 0.5, 0); audioCtx.lineTo(Math.round(lx) + 0.5, h);
+      audioCtx.moveTo(Math.round(hx) + 0.5, 0); audioCtx.lineTo(Math.round(hx) + 0.5, h);
+      audioCtx.stroke();
     }
 
     // audio spectrum
@@ -3226,7 +3263,10 @@
   // ---- display options ----
 
   const SET_KEY = 'displaySettings.v1';
-  const settings = { fs: 'm', awake: false, flash: true };   // fs: s | m | l
+  // fs: s|m|l text size; toneLo/toneHi: output low-cut/high-cut in Hz;
+  // outCal: audio output calibration multiplier (1 = unity)
+  const settings = { fs: 'm', awake: false, flash: true, toneLo: 40, toneHi: 3400, outCal: 1 };
+  const TONE_LO_MAX = 800, TONE_HI_MIN = 1200, TONE_HI_MAX = 3500;
 
   function loadSettings() {
     try {
@@ -3237,6 +3277,9 @@
       if (o.fs === 's' || o.fs === 'm' || o.fs === 'l') settings.fs = o.fs;
       if (typeof o.awake === 'boolean') settings.awake = o.awake;
       if (typeof o.flash === 'boolean') settings.flash = o.flash;
+      if (isFinite(o.toneLo)) settings.toneLo = Math.max(0, Math.min(TONE_LO_MAX, Math.round(o.toneLo)));
+      if (isFinite(o.toneHi)) settings.toneHi = Math.max(TONE_HI_MIN, Math.min(TONE_HI_MAX, Math.round(o.toneHi)));
+      if (isFinite(o.outCal)) settings.outCal = Math.max(0, Math.min(2, Number(o.outCal)));
     } catch (e) { /* storage may be off */ }
   }
 
@@ -3274,12 +3317,31 @@
     elSetAwake.classList.toggle('active', settings.awake);
     elSetFlash.textContent = settings.flash ? 'ON' : 'OFF';
     elSetFlash.classList.toggle('active', settings.flash);
+    // output tone block
+    elSetLoCut.value = String(settings.toneLo);
+    elSetHiCut.value = String(settings.toneHi);
+    elSetOutCal.value = String(Math.round(settings.outCal * 100));
+    elSetLoCutVal.textContent = settings.toneLo + ' Hz';
+    elSetHiCutVal.textContent = (settings.toneHi / 1000).toFixed(2) + ' kHz';
+    elSetOutCalVal.textContent = Math.round(settings.outCal * 100) + '%';
+  }
+
+  // push the tone settings into the live Web Audio output chain
+  function applyToneAudio() {
+    if (!ctx) return;
+    try {
+      if (outHP) outHP.frequency.value = settings.toneLo;
+      if (outLP) outLP.frequency.value = settings.toneHi;
+      if (outGain) outGain.gain.value = settings.outCal;
+    } catch (e) { /* ignore */ }
   }
 
   function setSettings() {
     saveSettings();
     updateSettingsUI();
     applyWakeLock();
+    applyToneAudio();
+    needDraw = true;
   }
 
   elSetBtn.addEventListener('click', () => {
@@ -3292,6 +3354,21 @@
   elSetFsLg.addEventListener('click', () => { settings.fs = 'l'; setSettings(); });
   elSetAwake.addEventListener('click', () => { settings.awake = !settings.awake; setSettings(); });
   elSetFlash.addEventListener('click', () => { settings.flash = !settings.flash; setSettings(); });
+
+  elSetLoCut.addEventListener('input', () => {
+    settings.toneLo = Number(elSetLoCut.value);
+    if (settings.toneLo > settings.toneHi - 100) settings.toneLo = Math.max(0, settings.toneHi - 100);
+    setSettings();
+  });
+  elSetHiCut.addEventListener('input', () => {
+    settings.toneHi = Number(elSetHiCut.value);
+    if (settings.toneHi < settings.toneLo + 100) settings.toneHi = Math.min(TONE_HI_MAX, settings.toneLo + 100);
+    setSettings();
+  });
+  elSetOutCal.addEventListener('input', () => {
+    settings.outCal = Number(elSetOutCal.value) / 100;
+    setSettings();
+  });
 
   // re-acquire the wake lock when the page comes back
   document.addEventListener('visibilitychange', () => {
@@ -3834,6 +3911,7 @@
   refreshCwHighlight();
   loadSettings();
   updateSettingsUI();
+  applyToneAudio();
   loadAtimer();
   updateAtimerUI();
   if (atimer) atimerTimer = setInterval(atimerTick, 500);

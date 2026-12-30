@@ -204,6 +204,10 @@
       <button id="setFlash" class="chip">ON</button>
     </div>
     <div class="modal-hint">Flashes the frequency readout and S-meter when a signal alert fires.</div>
+    <div class="dsg-row"><span class="dsg-label">Output tone</span></div>
+    <label class="dsg-slider"><span>LO-CUT</span><input id="setLoCut" type="range" min="0" max="800" value="40"><span id="setLoCutVal">40 Hz</span></label>
+    <label class="dsg-slider"><span>HI-CUT</span><input id="setHiCut" type="range" min="1200" max="3500" value="3400"><span id="setHiCutVal">3.40 kHz</span></label>
+    <label class="dsg-slider"><span>OUTPUT</span><input id="setOutCal" type="range" min="0" max="200" value="100"><span id="setOutCalVal">100%</span></label>
     <div class="modal-actions">
       <button id="setClose">Done</button>
     </div>
