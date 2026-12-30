@@ -119,6 +119,7 @@
     <button id="nrBtn" class="chip">NR</button>
     <button id="nchBtn" class="chip">NOTCH</button>
     <button id="recBtn" class="chip">REC</button>
+    <button id="schedBtn" class="chip">SCHED</button>
     <button id="clipsBtn" class="chip">CLIPS</button>
     <button id="peakBtn" class="chip">PEAKS</button>
     <button id="shotBtn" class="chip">SNAP</button>
@@ -165,6 +166,28 @@
     <div class="modal-hint">Paste this into another copy's frequency box — it opens straight into the same frequency, mode and filter. It also works as a QR code.</div>
     <div class="modal-actions">
       <button id="shareClose">Done</button>
+    </div>
+  </div>
+</div>
+
+<div id="schedModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Scheduled recording</div>
+    <div class="src-box">
+      <label>Start time (24 h)
+        <input id="schedTime" type="time" value="00:00" step="60">
+      </label>
+      <label>Duration (minutes)
+        <input id="schedDur" type="tel" inputmode="numeric" value="1">
+      </label>
+      <div id="schedInfo" class="src-status"></div>
+      <div class="modal-actions">
+        <button id="schedCancel" class="hidden">Cancel schedule</button>
+        <button id="schedArm" class="primary">Arm</button>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button id="schedClose">Done</button>
     </div>
   </div>
 </div>

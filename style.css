@@ -597,6 +597,42 @@ header {
   border-color: var(--red);
   font-weight: 600;
 }
+.proc-row .chip.sched {
+  color: #0a1016;
+  background: var(--amber);
+  border-color: var(--amber);
+  font-weight: 600;
+}
+
+/* ---------- scheduled recording ---------- */
+
+#schedTime,
+#schedDur {
+  font-family: var(--mono);
+  font-size: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #04070b;
+  color: var(--text);
+  outline: none;
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+#schedTime:focus,
+#schedDur:focus { border-color: var(--amber); }
+#schedCancel.hidden { display: none; }
+#schedCancel {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 1px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--red);
+  background: transparent;
+  color: var(--red);
+}
 
 /* ---------- recordings ---------- */
 

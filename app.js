@@ -268,6 +268,11 @@
   const elRstBtn = $('rstBtn');
   const elRstCopy = $('rstCopy');
   const elRstOut = $('rstOut');
+  const elSchedBtn = $('schedBtn');
+  const elSchedModal = $('schedModal');
+  const elSchedTime = $('schedTime');
+  const elSchedDur = $('schedDur');
+  const elSchedInfo = $('schedInfo');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -2134,8 +2139,186 @@
   let recStart = 0;
   let recMeta = null;
   let recTimer = 0;
+  let recMaxSec = MAX_CLIP_SEC;   // a scheduled capture has its own length
   let player = null;
   let playingIdx = -1;
+
+  // ---- scheduled recording ----
+
+  const SCHED_KEY = 'schedRec.v1';
+  let sched = null;        // one pending schedule: { at, dur, f, band, mode }
+  let schedTimer = 0;
+  let schedFiring = false;
+
+  function fmtClock(ms) {
+    const t = new Date(ms);
+    const p = (n) => String(n).padStart(2, '0');
+    return p(t.getHours()) + ':' + p(t.getMinutes());
+  }
+
+  function fmtCountdown(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (h > 0) return h + 'h ' + String(m).padStart(2, '0') + 'm';
+    if (m > 0) return m + 'm ' + String(sec).padStart(2, '0') + 's';
+    return sec + 's';
+  }
+
+  function saveSched() {
+    try {
+      if (sched) localStorage.setItem(SCHED_KEY, JSON.stringify(sched));
+      else localStorage.removeItem(SCHED_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadSched() {
+    try {
+      const raw = localStorage.getItem(SCHED_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (o && isFinite(o.at) && o.at > Date.now() && isFinite(o.dur) && o.dur > 0) {
+        sched = {
+          at: o.at, dur: o.dur, f: o.f,
+          band: o.band || BANDS[S.bandIdx].name,
+          mode: o.mode || 'USB',
+        };
+      }
+    } catch (e) {
+      sched = null;
+    }
+  }
+
+  function updateSchedUI() {
+    if (!sched) {
+      elSchedBtn.textContent = 'SCHED';
+      elSchedBtn.classList.remove('sched');
+      elSchedInfo.textContent = 'No recording scheduled.';
+      elSchedInfo.className = 'src-status';
+      return;
+    }
+    const left = sched.at - Date.now();
+    elSchedBtn.textContent = '⏱ ' + fmtCountdown(left);
+    elSchedBtn.classList.add('sched');
+    const dmin = Math.round(sched.dur / 60000);
+    elSchedInfo.textContent = 'Recording ' + formatMHz(sched.f) + ' MHz ' + sched.mode +
+      ' at ' + fmtClock(sched.at) + ' for ' + dmin + ' min';
+    elSchedInfo.className = 'src-status ok';
+  }
+
+  function schedTick() {
+    if (!sched) return;
+    const now = Date.now();
+    updateSchedUI();
+    if (now >= sched.at && !schedFiring) {
+      schedFiring = true;
+      const job = sched;
+      // start the capture on the frequency and mode it was armed for
+      const idx = BANDS.findIndex((x) => x.name === job.band);
+      if (idx >= 0) {
+        S.bandIdx = idx;
+        S.fc = job.f;
+        S.dial = job.f;
+        syncAll();
+        refreshChips();
+      } else {
+        setDial(job.f);
+      }
+      S.mode = job.mode;
+      S.bw = clampBw(job.mode, S.bw);
+      syncAll();
+      tuneDongle();
+      refreshChips();
+      syncBwSlider();
+      renderReadout();
+      drawKnob();
+      needDraw = true;
+      recMaxSec = Math.max(1, Math.round(job.dur / 1000));
+      if (recording) stopRecording();
+      const fired = job;
+      // the capture ends on its own after the scheduled length; the survival
+      // reporting lives in updateRecUI, so mark it done once it starts
+      startRecording().then(() => {
+        schedFiring = false;
+        if (sched === fired) {
+          sched = null;
+          saveSched();
+        }
+        updateSchedUI();
+      });
+    }
+  }
+
+  function armSched() {
+    const parts = String(elSchedTime.value || '').split(':');
+    const hh = parseInt(parts[0], 10);
+    const mm = parseInt(parts[1], 10);
+    const durMin = parseFloat(elSchedDur.value);
+    if (!isFinite(hh) || !isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+      elSchedInfo.textContent = 'Give a start time like 14:30';
+      elSchedInfo.className = 'src-status err';
+      return;
+    }
+    if (!isFinite(durMin) || durMin <= 0) {
+      elSchedInfo.textContent = 'Duration must be at least 1 minute';
+      elSchedInfo.className = 'src-status err';
+      return;
+    }
+    const now = new Date();
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+    if (at.getTime() <= Date.now() + 1000) at.setDate(at.getDate() + 1);   // next occurrence
+    sched = {
+      at: at.getTime(),
+      dur: Math.round(Math.min(30, durMin) * 60000),
+      f: S.dial,
+      band: BANDS[S.bandIdx].name,
+      mode: S.mode,
+    };
+    saveSched();
+    const nowMs = Date.now();
+    updateSchedUI();
+    elSchedInfo.textContent = 'Armed for ' + fmtClock(sched.at) + ' — recording ' +
+      formatMHz(sched.f) + ' MHz ' + sched.mode + ' for ' + Math.round(sched.dur / 60000) + ' min, in ' +
+      fmtCountdown(sched.at - nowMs);
+    elSchedInfo.className = 'src-status ok';
+    if (!schedTimer) schedTimer = setInterval(schedTick, 500);
+  }
+
+  function cancelSched() {
+    sched = null;
+    schedFiring = false;
+    saveSched();
+    if (schedTimer) {
+      clearInterval(schedTimer);
+      schedTimer = 0;
+    }
+    updateSchedUI();
+  }
+
+  elSchedBtn.addEventListener('click', () => {
+    updateSchedUI();
+    elSchedModal.classList.remove('hidden');
+  });
+  $('schedClose').addEventListener('click', () => elSchedModal.classList.add('hidden'));
+  $('schedArm').addEventListener('click', armSched);
+  $('schedCancel').addEventListener('click', () => {
+    cancelSched();
+    elSchedModal.classList.add('hidden');
+  });
+  elSchedTime.addEventListener('change', () => {
+    const now = new Date();
+    const parts = String(elSchedTime.value || '').split(':');
+    const hh = parseInt(parts[0], 10), mm = parseInt(parts[1], 10);
+    if (isFinite(hh) && isFinite(mm)) {
+      const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+      const tomorrow = at.getTime() <= Date.now() + 1000;
+      elSchedInfo.textContent = tomorrow
+        ? 'Start time is in the past — arms for tomorrow'
+        : 'Arms for today at ' + fmtClock(at.getTime());
+      elSchedInfo.className = 'src-status';
+    }
+  });
 
   function fmtTime(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -2151,12 +2334,14 @@
     const el = (Date.now() - recStart) / 1000;
     elRecBtn.textContent = '■ ' + fmtTime(el);
     elRecBtn.classList.add('rec');
-    if (el >= MAX_CLIP_SEC) stopRecording();
+    if (el >= recMaxSec) stopRecording();
   }
 
   async function startRecording() {
     if (recording) return;
     if (!S.powered) await powerOn();
+    // a manual start is a normal-length clip unless a schedule set its length
+    if (!recMaxSec || recMaxSec === 0) recMaxSec = MAX_CLIP_SEC;
     recChunks = [];
     recSamples = 0;
     recCapture = true;
@@ -2177,6 +2362,7 @@
       recTimer = 0;
     }
     post({ type: 'rec', on: false });
+    recMaxSec = MAX_CLIP_SEC;
     updateRecUI();
   }
 
@@ -2349,7 +2535,10 @@
 
   elRecBtn.addEventListener('click', () => {
     if (recording) stopRecording();
-    else startRecording();
+    else {
+      recMaxSec = MAX_CLIP_SEC;
+      startRecording();
+    }
   });
   elClipsBtn.addEventListener('click', () => {
     renderClips();
@@ -2793,6 +2982,9 @@
   updateScanUI();
   updateAlertUI();
   renderLog();
+  loadSched();
+  updateSchedUI();
+  if (sched) schedTimer = setInterval(schedTick, 500);
 
   buildChips();
   syncBwSlider();
