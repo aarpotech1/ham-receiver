@@ -1040,6 +1040,29 @@ input[type="range"]::-moz-range-thumb {
   .power { padding: 7px 9px; font-size: 10px; }
 }
 
+/* ---------- night-vision mode: red on black ---------- */
+
+body.night {
+  --bg: #050000;
+  --panel: #120404;
+  --panel-2: #1a0606;
+  --line: #3a1010;
+  --text: #e08a7a;
+  --dim: #8a4038;
+  --amber: #ff5442;
+  --amber-dim: #a83024;
+  --cyan: #ff6a52;
+  --red: #ff3a2a;
+  filter: saturate(0.35) brightness(0.92);
+}
+body.night #app { background: var(--bg); }
+body.night .scope { background: #030000; }
+body.night input[type="range"]::-webkit-slider-thumb { background: #ff5442; }
+body.night input[type="range"]::-webkit-slider-runnable-track { background: #2a0808; }
+body.night .chip.active,
+body.night .power.on,
+body.night .modal-actions button.primary { box-shadow: none; }
+
 @media (max-height: 640px) {
   #freqDigits { font-size: 24px; }
   #pan { height: 72px; }

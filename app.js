@@ -259,6 +259,7 @@
   const elShareBtn = $('shareBtn');
   const elShareModal = $('shareModal');
   const elShareText = $('shareText');
+  const elNightBtn = $('nightBtn');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -1047,8 +1048,9 @@
     }
 
     // ---- panadapter ----
+    const C = PAL();
     panCtx.clearRect(0, 0, panW, panH);
-    panCtx.fillStyle = '#04070b';
+    panCtx.fillStyle = C.panBg;
     panCtx.fillRect(0, 0, panW, panH);
 
     // frequency grid + labels
@@ -1061,20 +1063,20 @@
     const first = Math.ceil(fcStart / tick) * tick;
     for (let f = first; f < fcStart + span; f += tick) {
       const x = ((f - fcStart) / span) * panW;
-      panCtx.strokeStyle = 'rgba(70, 100, 130, 0.22)';
+      panCtx.strokeStyle = C.grid;
       panCtx.beginPath();
       panCtx.moveTo(Math.round(x) + 0.5, 0);
       panCtx.lineTo(Math.round(x) + 0.5, panH);
       panCtx.stroke();
-      panCtx.fillStyle = 'rgba(120, 150, 180, 0.65)';
+      panCtx.fillStyle = C.gridText;
       panCtx.fillText(formatMHz(f), x, panH - 12);
     }
 
     // spectrum curve
     if (spec) {
       const grad = panCtx.createLinearGradient(0, 0, 0, panH);
-      grad.addColorStop(0, 'rgba(71, 215, 255, 0.45)');
-      grad.addColorStop(1, 'rgba(71, 215, 255, 0.02)');
+      grad.addColorStop(0, C.curveFill0);
+      grad.addColorStop(1, C.curveFill1);
 
       panCtx.beginPath();
       panCtx.moveTo(0, panH);
@@ -1101,7 +1103,7 @@
         const y = panH - t * (panH - 16);
         if (x === 0) panCtx.moveTo(x, y); else panCtx.lineTo(x, y);
       }
-      panCtx.strokeStyle = '#57dcff';
+      panCtx.strokeStyle = C.curve;
       panCtx.lineWidth = 1;
       panCtx.stroke();
     }
@@ -1117,13 +1119,13 @@
     const tuned = S.dial + (S.mode === 'CW' ? 700 : 0);
     const tx = ((tuned - (S.fc - span / 2)) / span) * panW;
     if (tx >= -2 && tx <= panW + 2) {
-      panCtx.strokeStyle = '#ffb454';
+      panCtx.strokeStyle = C.cursor;
       panCtx.lineWidth = 1;
       panCtx.beginPath();
       panCtx.moveTo(Math.round(tx) + 0.5, 0);
       panCtx.lineTo(Math.round(tx) + 0.5, panH);
       panCtx.stroke();
-      panCtx.fillStyle = '#ffb454';
+      panCtx.fillStyle = C.cursor;
       panCtx.beginPath();
       panCtx.moveTo(tx - 4, panH - 14);
       panCtx.lineTo(tx + 4, panH - 14);
@@ -1137,6 +1139,7 @@
 
     // ---- waterfall ----
     if (spec && fallW && fallH && fallImg) {
+      const lut = nightMode ? nightLut() : LUT;
       const d = fallImg.data;
       if (fallH > 1) d.copyWithin(fallW * 4, 0, (fallH - 1) * fallW * 4);
       const scale = 255 / (DB_MAX - DB_MIN);
@@ -1148,14 +1151,87 @@
         let v = Math.round((m - DB_MIN) * scale);
         if (v < 0) v = 0; else if (v > 255) v = 255;
         const o = x * 4;
-        d[o] = LUT[v * 3];
-        d[o + 1] = LUT[v * 3 + 1];
-        d[o + 2] = LUT[v * 3 + 2];
+        d[o] = lut[v * 3];
+        d[o + 1] = lut[v * 3 + 1];
+        d[o + 2] = lut[v * 3 + 2];
         d[o + 3] = 255;
       }
       fallCtx.putImageData(fallImg, 0, 0);
     }
   }
+
+  // ---- night-vision palette ----
+  //
+  // Night mode is a red-on-black interface for field use after dark. The
+  // canvas drawings pick their colours from NIGHT so they match the CSS
+  // palette, and the waterfall uses a red-only ramp.
+
+  const NIGHT = {
+    panBg: '#030000',
+    grid: 'rgba(140, 30, 22, 0.25)',
+    gridText: 'rgba(200, 70, 50, 0.6)',
+    curve: '#ff5442',
+    curveFill0: 'rgba(255, 84, 66, 0.40)',
+    curveFill1: 'rgba(255, 84, 66, 0.02)',
+    cursor: '#ff5442',
+    audioBg: '#030000',
+    audioFill0: 'rgba(255, 84, 66, 0.30)',
+    audioFill1: 'rgba(255, 84, 66, 0.02)',
+    audioLine: 'rgba(255, 110, 90, 0.85)',
+    audioNotch: '#ff3a2a',
+    audioBand: 'rgba(255, 60, 40, 0.16)',
+    planBg: 'rgba(20, 4, 4, 0.72)',
+    planRule: 'rgba(120, 30, 22, 0.5)',
+    knobArc: '#3a1010',
+    knobBody0: '#3a1210',
+    knobBody1: '#120404',
+    knobEdge: '#3a1010',
+    peak: '255, 84, 66',
+  };
+  const DAY = {
+    panBg: '#04070b',
+    grid: 'rgba(70, 100, 130, 0.22)',
+    gridText: 'rgba(120, 150, 180, 0.65)',
+    curve: '#57dcff',
+    curveFill0: 'rgba(71, 215, 255, 0.45)',
+    curveFill1: 'rgba(71, 215, 255, 0.02)',
+    cursor: '#ffb454',
+    audioBg: '#04070b',
+    audioFill0: 'rgba(120, 210, 235, 0.35)',
+    audioFill1: 'rgba(120, 210, 235, 0.02)',
+    audioLine: 'rgba(130, 220, 240, 0.85)',
+    audioNotch: '#ff5d5d',
+    audioBand: 'rgba(255, 93, 93, 0.16)',
+    planBg: 'rgba(8, 14, 20, 0.72)',
+    planRule: 'rgba(40, 60, 80, 0.5)',
+    knobArc: '#16222e',
+    knobBody0: '#26343f',
+    knobBody1: '#0d141c',
+    knobEdge: '#1b2733',
+    peak: '255, 180, 84',
+  };
+
+  let nightMode = false;
+  let LUT_NIGHT = null;
+
+  function nightLut() {
+    if (LUT_NIGHT) return LUT_NIGHT;
+    const lut = new Uint8Array(256 * 3);
+    for (let i = 0; i < 256; i++) {
+      const t = i / 255;
+      // black -> dark red -> orange-red -> pale red
+      const r = Math.round(255 * Math.min(1, t * 1.35));
+      const g = Math.round(90 * Math.pow(t, 2.6));
+      const b = Math.round(40 * Math.pow(t, 3.2));
+      lut[i * 3] = r;
+      lut[i * 3 + 1] = g;
+      lut[i * 3 + 2] = b;
+    }
+    LUT_NIGHT = lut;
+    return lut;
+  }
+
+  const PAL = () => (nightMode ? NIGHT : DAY);
 
   // ---- one-minute peak memory ----
   //
@@ -1215,7 +1291,7 @@
       const t = Math.max(0, Math.min(1, (v - DB_MIN) / (DB_MAX - DB_MIN)));
       const y = panH - t * (panH - 16);
       const x = ((s + 0.5) / PEAK_SLICES) * panW;
-      panCtx.fillStyle = 'rgba(255, 180, 84, ' + (0.55 * fade).toFixed(3) + ')';
+      panCtx.fillStyle = 'rgba(' + PAL().peak + ', ' + (0.55 * fade).toFixed(3) + ')';
       panCtx.fillRect(x - 1, y - 1, 2, 2);
     }
   }
@@ -1228,9 +1304,10 @@
     const fcEnd = fcStart + span;
 
     // faint background so the strip reads as a band-plan band
-    panCtx.fillStyle = 'rgba(8, 14, 20, 0.72)';
+    const PC = PAL();
+    panCtx.fillStyle = PC.planBg;
     panCtx.fillRect(0, panH - 30, panW, 30);
-    panCtx.fillStyle = 'rgba(40, 60, 80, 0.5)';
+    panCtx.fillStyle = PC.planRule;
     panCtx.fillRect(0, panH - 30, panW, 1);
 
     panCtx.save();
@@ -1270,9 +1347,10 @@
 
   function drawAudio() {
     if (!audioW || !audioH) return;
+    const AC = PAL();
     const w = audioW, h = audioH;
     audioCtx.clearRect(0, 0, w, h);
-    audioCtx.fillStyle = '#04070b';
+    audioCtx.fillStyle = AC.audioBg;
     audioCtx.fillRect(0, 0, w, h);
 
     const spec = latestAudio;
@@ -1293,7 +1371,7 @@
       const half = S.nchF / 16;   // ~1/2 of the -3 dB width (Q = 8)
       const x0 = ((S.nchF - half) / AUDIO_MAX) * w;
       const x1 = ((S.nchF + half) / AUDIO_MAX) * w;
-      audioCtx.fillStyle = 'rgba(255, 93, 93, 0.16)';
+      audioCtx.fillStyle = AC.audioBand;
       audioCtx.fillRect(x0, 0, Math.max(2, x1 - x0), h);
     }
 
@@ -1305,8 +1383,8 @@
         return h - t * (h - 12);
       };
       const grad = audioCtx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, 'rgba(120, 210, 235, 0.35)');
-      grad.addColorStop(1, 'rgba(120, 210, 235, 0.02)');
+      grad.addColorStop(0, AC.audioFill0);
+      grad.addColorStop(1, AC.audioFill1);
       audioCtx.beginPath();
       audioCtx.moveTo(0, h);
       for (let x = 0; x <= w; x++) {
@@ -1334,7 +1412,7 @@
         const y = yOf(m);
         if (x === 0) audioCtx.moveTo(x, y); else audioCtx.lineTo(x, y);
       }
-      audioCtx.strokeStyle = 'rgba(130, 220, 240, 0.85)';
+      audioCtx.strokeStyle = AC.audioLine;
       audioCtx.lineWidth = 1;
       audioCtx.stroke();
     }
@@ -1342,13 +1420,13 @@
     // notch marker
     if (S.nch) {
       const nx = (S.nchF / AUDIO_MAX) * w;
-      audioCtx.strokeStyle = '#ff5d5d';
+      audioCtx.strokeStyle = AC.audioNotch;
       audioCtx.lineWidth = 1;
       audioCtx.beginPath();
       audioCtx.moveTo(Math.round(nx) + 0.5, 0);
       audioCtx.lineTo(Math.round(nx) + 0.5, h);
       audioCtx.stroke();
-      audioCtx.fillStyle = '#ff5d5d';
+      audioCtx.fillStyle = AC.audioNotch;
       audioCtx.beginPath();
       audioCtx.moveTo(nx - 4, 10);
       audioCtx.lineTo(nx + 4, 10);
@@ -1360,7 +1438,7 @@
     // labels
     audioCtx.font = '9px ui-monospace, monospace';
     audioCtx.textBaseline = 'bottom';
-    audioCtx.fillStyle = 'rgba(120, 150, 180, 0.6)';
+    audioCtx.fillStyle = AC.gridText;
     audioCtx.textAlign = 'left';
     audioCtx.fillText('AUDIO', 4, h - 3);
     audioCtx.textAlign = 'right';
@@ -1466,8 +1544,9 @@
     // scale arc over the 270° travel
     const a0 = (135) * Math.PI / 180;          // 135° -> 405° sweep, gap at bottom
     const a1 = a0 + 270 * Math.PI / 180;
+    const KC = PAL();
     c.lineWidth = 3;
-    c.strokeStyle = '#16222e';
+    c.strokeStyle = KC.knobArc;
     c.beginPath();
     c.arc(cx, cy, r, a0, a1);
     c.stroke();
@@ -1486,26 +1565,26 @@
 
     // knob body
     const g = c.createRadialGradient(cx - 8, cy - 10, 4, cx, cy, r);
-    g.addColorStop(0, '#26343f');
-    g.addColorStop(1, '#0d141c');
+    g.addColorStop(0, KC.knobBody0);
+    g.addColorStop(1, KC.knobBody1);
     c.fillStyle = g;
     c.beginPath();
     c.arc(cx, cy, r - 2, 0, Math.PI * 2);
     c.fill();
-    c.strokeStyle = '#1b2733';
+    c.strokeStyle = KC.knobEdge;
     c.lineWidth = 1.5;
     c.stroke();
 
     // pointer mark
     const pa = (a0 + (knobAngle() / 270) * (270 * Math.PI / 180));
-    c.strokeStyle = '#ffb454';
+    c.strokeStyle = KC.cursor;
     c.lineWidth = 3;
     c.lineCap = 'round';
     c.beginPath();
     c.moveTo(cx + Math.cos(pa) * (r - 16), cy + Math.sin(pa) * (r - 16));
     c.lineTo(cx + Math.cos(pa) * (r - 6), cy + Math.sin(pa) * (r - 6));
     c.stroke();
-    c.fillStyle = '#ffb454';
+    c.fillStyle = KC.cursor;
     c.beginPath();
     c.arc(cx, cy, 4, 0, Math.PI * 2);
     c.fill();
@@ -2323,6 +2402,36 @@
     drawKnob();
     needDraw = true;
   }
+
+  // ---- night-vision mode ----
+
+  const NIGHT_KEY = 'nightMode';
+
+  function setNight(on, persist) {
+    nightMode = !!on;
+    document.body.classList.toggle('night', nightMode);
+    elNightBtn.classList.toggle('on', nightMode);
+    if (persist) {
+      try { localStorage.setItem(NIGHT_KEY, nightMode ? '1' : '0'); } catch (e) { /* ignore */ }
+    }
+    // repaint everything that carries the palette
+    if (fallImg && fallW && fallH) {
+      const d = fallImg.data;
+      for (let i = 0; i < d.length; i += 4) {
+        d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 255;
+      }
+    }
+    drawKnob();
+    needDraw = true;
+  }
+
+  elNightBtn.addEventListener('click', () => setNight(!nightMode, true));
+
+  try {
+    setNight(localStorage.getItem(NIGHT_KEY) === '1', false);
+  } catch (e) { /* storage may be off */ }
+
+  // ---- share ----
 
   elShareBtn.addEventListener('click', () => {
     elShareText.textContent = shareCode();
