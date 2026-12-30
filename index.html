@@ -17,6 +17,7 @@
     <div class="head-right">
       <button id="memBtn" class="power">MEM</button>
       <button id="galBtn" class="power">SNAPS</button>
+      <button id="hotBtn" class="power">HOT</button>
       <button id="shareBtn" class="power">SHARE</button>
       <button id="nightBtn" class="power">NIGHT</button>
       <button id="sourceBtn" class="power">SIM</button>
@@ -142,6 +143,23 @@
     <div class="modal-actions">
       <button id="entryCancel">Cancel</button>
       <button id="entryOk" class="primary">Tune</button>
+    </div>
+  </div>
+</div>
+
+<div id="hotModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title">Wanted calls</div>
+    <div class="src-box">
+      <label>One per line — callsign, optional note
+        <textarea id="hotInput" rows="4" placeholder="W1AW beacon check&#10;K4XYZ rare DX&#10;PY2ABC" spellcheck="false" autocapitalize="characters" autocomplete="off"></textarea>
+      </label>
+      <button id="hotSave" class="primary">Add to list</button>
+    </div>
+    <div class="modal-hint">New calls are appended to the hotlist below. Tap a call to mark it worked.</div>
+    <div id="hotList" class="hot-list"></div>
+    <div class="modal-actions">
+      <button id="hotClose">Done</button>
     </div>
   </div>
 </div>

@@ -273,6 +273,10 @@
   const elSchedTime = $('schedTime');
   const elSchedDur = $('schedDur');
   const elSchedInfo = $('schedInfo');
+  const elHotBtn = $('hotBtn');
+  const elHotModal = $('hotModal');
+  const elHotInput = $('hotInput');
+  const elHotList = $('hotList');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -987,9 +991,8 @@
   function pushCwChar(ch) {
     cwText += ch;
     if (cwText.length > 48) cwText = cwText.slice(-48);
-    // drop leading spaces that scrolled off a word boundary
-    const s = cwText.replace(/^ +/, '');
-    elCwText.textContent = s || '—';
+    // refreshCwHighlight drops leading spaces and marks wanted calls
+    refreshCwHighlight();
   }
 
   function onFrame(m) {
@@ -2641,6 +2644,166 @@
     setNight(localStorage.getItem(NIGHT_KEY) === '1', false);
   } catch (e) { /* storage may be off */ }
 
+  // ---- wanted callsign hotlist ----
+
+  const HOT_KEY = 'hotlist.v1';
+  let hotlist = [];   // { call: 'W1AW', note: '...', worked: false }
+
+  function loadHotlist() {
+    hotlist = [];
+    try {
+      const raw = localStorage.getItem(HOT_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return;
+      hotlist = arr
+        .filter((h) => h && typeof h.call === 'string' && h.call.trim())
+        .map((h) => ({
+          call: h.call.trim().toUpperCase().slice(0, 12),
+          note: String(h.note || '').slice(0, 60),
+          worked: !!h.worked,
+        }));
+    } catch (e) {
+      hotlist = [];
+    }
+  }
+
+  function persistHotlist() {
+    try { localStorage.setItem(HOT_KEY, JSON.stringify(hotlist)); } catch (e) { /* ignore */ }
+  }
+
+  function renderHotlist() {
+    elHotList.innerHTML = '';
+    if (!hotlist.length) {
+      const empty = document.createElement('div');
+      empty.className = 'mem-empty';
+      empty.textContent = 'No wanted calls yet — paste your contest or DX list above.';
+      elHotList.appendChild(empty);
+      return;
+    }
+    hotlist.forEach((h, i) => {
+      const row = document.createElement('div');
+      row.className = 'hot-row' + (h.worked ? ' worked' : '');
+      row.addEventListener('click', () => {
+        h.worked = !h.worked;
+        persistHotlist();
+        renderHotlist();
+        refreshCwHighlight();
+      });
+      const call = document.createElement('span');
+      call.className = 'hot-call';
+      call.textContent = h.call;
+      const note = document.createElement('span');
+      note.className = 'hot-note';
+      note.textContent = h.note;
+      const del = document.createElement('button');
+      del.className = 'hot-del';
+      del.textContent = '✕';
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hotlist.splice(i, 1);
+        persistHotlist();
+        renderHotlist();
+        refreshCwHighlight();
+      });
+      row.appendChild(call);
+      row.appendChild(note);
+      row.appendChild(del);
+      elHotList.appendChild(row);
+    });
+  }
+
+  function addHotlistLines() {
+    const raw = elHotInput.value || '';
+    const lines = raw.split(/\r?\n/);
+    let added = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      // first whitespace-separated token is the call; the rest is a note
+      const sp = line.search(/[\s,;]/);
+      let call = sp >= 0 ? line.slice(0, sp) : line;
+      let note = sp >= 0 ? line.slice(sp + 1).replace(/^[,;\s]+/, '') : '';
+      call = call.toUpperCase().replace(/[^A-Z0-9/]/g, '');
+      if (!call) continue;
+      if (hotlist.some((h) => h.call === call)) continue;
+      hotlist.push({ call: call.slice(0, 12), note: note.slice(0, 60), worked: false });
+      added++;
+    }
+    if (added) {
+      elHotInput.value = '';
+      persistHotlist();
+      renderHotlist();
+      refreshCwHighlight();
+    }
+  }
+
+  elHotBtn.addEventListener('click', () => {
+    renderHotlist();
+    elHotModal.classList.remove('hidden');
+  });
+  $('hotClose').addEventListener('click', () => elHotModal.classList.add('hidden'));
+  $('hotSave').addEventListener('click', addHotlistLines);
+
+  // Highlight hotlist calls inside the CW text: exact call matches (or a
+  // call that is still being typed at the end of the text) in strong green,
+  // and any partial match on a wanted call in amber.
+  function refreshCwHighlight() {
+    const text = cwText.toUpperCase();
+    // DOM build is cheap: split text into spans by match ranges
+    const wanted = hotlist.filter((h) => !h.worked && h.call.length >= 3);
+    const marks = [];
+    for (let i = 0; i < wanted.length; i++) {
+      const call = wanted[i].call;
+      const idx = text.lastIndexOf(call);
+      if (idx >= 0) {
+        // full match: highlight that call
+        if (cwMarkFree(marks, idx, idx + call.length)) {
+          marks.push({ from: idx, to: idx + call.length, full: true });
+        }
+        continue;
+      }
+      // partial match on the trailing characters that are still being decoded
+      for (let len = Math.min(call.length - 1, text.length); len >= 2; len--) {
+        const tail = text.slice(-len);
+        if (call.indexOf(tail) === 0) {
+          const from = text.length - len;
+          if (cwMarkFree(marks, from, text.length)) {
+            marks.push({ from, to: text.length, full: false });
+          }
+          break;
+        }
+      }
+    }
+    if (!marks.length) {
+      elCwText.textContent = cwText.replace(/^ +/, '') || '—';
+      return;
+    }
+    marks.sort((a, b) => a.from - b.from);
+    elCwText.innerHTML = '';
+    let pos = 0;
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      if (m.from > pos) elCwText.appendChild(document.createTextNode(cwText.slice(pos, m.from)));
+      const node = document.createElement(m.full ? 'em' : 'mark');
+      node.textContent = cwText.slice(m.from, m.to);
+      elCwText.appendChild(node);
+      pos = m.to;
+    }
+    if (pos < cwText.length) elCwText.appendChild(document.createTextNode(cwText.slice(pos)));
+    // trim leading spaces shown
+    const first = elCwText.firstChild;
+    if (first && first.nodeType === 3) first.textContent = first.textContent.replace(/^ +/, '');
+  }
+
+  // Reject overlaps so a shorter call never splits an earlier match
+  function cwMarkFree(marks, from, to) {
+    for (let i = 0; i < marks.length; i++) {
+      if (from < marks[i].to && to > marks[i].from) return false;
+    }
+    return true;
+  }
+
   // ---- waterfall snapshots ----
 
   const MAX_SHOTS = 12;
@@ -2985,6 +3148,8 @@
   loadSched();
   updateSchedUI();
   if (sched) schedTimer = setInterval(schedTick, 500);
+  loadHotlist();
+  refreshCwHighlight();
 
   buildChips();
   syncBwSlider();
