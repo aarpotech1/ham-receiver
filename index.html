@@ -66,6 +66,17 @@
     <button id="plSpeed" class="pl-btn pl-speed">1x</button>
   </section>
 
+  <section id="dwPanel" class="dw-panel hidden">
+    <button id="dwA" class="dw-slot" aria-label="Channel A"></button>
+    <button id="dwB" class="dw-slot" aria-label="Channel B"></button>
+    <div class="dw-side">
+      <span id="dwMeta" class="dw-meta">store a call on B</span>
+      <div class="dw-meter"><div id="dwMeter" class="dw-meter-fill"></div></div>
+      <span id="dwS" class="dw-s">S --</span>
+    </div>
+    <button id="dwClear" class="dw-close" aria-label="Clear dual watch">✕</button>
+  </section>
+
   <section class="cw-panel">
     <span class="cw-tag">CW</span>
     <span id="cwText" class="cw-text">—</span>
@@ -121,6 +132,7 @@
       <input id="scanThr" type="range" min="1" max="30" value="8">
       <span id="scanThrVal">S8</span>
     </label>
+    <button id="dwBtn" class="chip">DUAL</button>
   </section>
 
   <section class="alert-row">

@@ -234,6 +234,14 @@ class RadioProcessor extends AudioWorkletProcessor {
     this.livePowCount = 0;
     this.livePn = 0;
     this.sqDb = -100;
+    // dual-watch: a second frequency whose strength is peeked at
+    this.dwOn = false;
+    this.dwF = 0;
+    this.dwPow = 0;
+    this.dwCount = 0;
+    this.dwPh = 0;
+    this.dwRms = 0;
+    this.dwTaps = 1;
     // crystal frequency error of the simulated source, parts per million
     this.crystalPpm = 0;
     this.loShift = 0;
@@ -413,6 +421,14 @@ class RadioProcessor extends AudioWorkletProcessor {
         this.crystalPpm = m.ppm || 0;
         this.applyCrystal();
         break;
+      case 'dw': {
+        this.dwOn = !!m.on;
+        if (m.f != null) this.dwF = m.f;
+        this.dwPow = 0;
+        this.dwCount = 0;
+        this.dwRms = 0;
+        break;
+      }
       default:
         break;
     }
@@ -1014,6 +1030,43 @@ class RadioProcessor extends AudioWorkletProcessor {
 
     if (this.live) this.pullLive(n);
     else this.simulate(n);
+
+    // ---- dual-watch probe: strength at the second frequency ----
+    // Only a cheap mixer + single-pole low-pass: enough to read its level.
+    if (this.dwOn) {
+      const off = this.dwF - (this.fc + (this.live ? 0 : this.loShift));
+      const inc = 2 * Math.PI * off / this.Fs;
+      const cm2 = Math.cos(inc), sm2 = Math.sin(inc);
+      let dc = this.dwPh ? Math.cos(this.dwPh) : 1;
+      let ds = this.dwPh ? Math.sin(this.dwPh) : 0;
+      let rms = this.dwRms;
+      const a = 0.02;
+      for (let i = 0; i < n; i++) {
+        const xi = this.bI[i], xq = this.bQ[i];
+        const yi = xi * dc - xq * ds;
+        const yq = xi * ds + xq * dc;
+        rms += ((yi * yi + yq * yq) - rms) * a;
+        const nc = dc * cm2 - ds * sm2;
+        ds = dc * sm2 + ds * cm2;
+        dc = nc;
+      }
+      const mg = Math.sqrt(dc * dc + ds * ds) || 1;
+      this.dwPh = Math.atan2(ds, dc);
+      this.dwRms = rms;
+      this.dwPow += rms;
+      this.dwCount++;
+      if (this.dwCount >= 8) {
+        const p = this.dwPow / this.dwCount;
+        this.dwPow = 0;
+        this.dwCount = 0;
+        const db = 10 * Math.log10(p + 1e-12);
+        let s = this.live
+          ? 9 + (db - (10 * Math.log10(this.livePn + 1e-15) + 36 + 16.5)) / 6
+          : 9 + (db + 16.5) / 6;
+        if (s < 0) s = 0; else if (s > 60) s = 60;
+        this.port.postMessage({ type: 'dws', s });
+      }
+    }
 
     // ---- spectrum ring ----
     const sr = this.specRe, si = this.specIm;

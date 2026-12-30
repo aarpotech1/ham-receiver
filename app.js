@@ -424,6 +424,14 @@
   const elPlSeek = $('plSeek');
   const elPlTime = $('plTime');
   const elPlSpeed = $('plSpeed');
+  const elDwPanel = $('dwPanel');
+  const elDwA = $('dwA');
+  const elDwB = $('dwB');
+  const elDwMeta = $('dwMeta');
+  const elDwMeter = $('dwMeter');
+  const elDwS = $('dwS');
+  const elDwClear = $('dwClear');
+  const elDwBtn = $('dwBtn');
   const elSetBtn = $('setBtn');
   const elSetModal = $('setModal');
   const elSetFsSm = $('setFsSm');
@@ -480,6 +488,7 @@
       post({ type: 'power', on: true });
       if (S.source === 'rtl') post({ type: 'flush' });
       syncAll();
+      if (typeof dwPushProbe === 'function') dwPushProbe();
       elOverlay.classList.add('hidden');
       elPower.classList.add('on');
       if (typeof applyWakeLock === 'function') applyWakeLock();
@@ -1052,6 +1061,125 @@
     renderReadout();
     drawKnob();
     needDraw = true;
+    if (typeof dwTouched === 'function') dwTouched();
+  }
+
+  // ------------------------------------------------------------------ dual watch
+  //
+  // A second slot (B) keeps its own frequency, mode and filter. Tapping the
+  // A or B strip swaps the receiver between them; while tuned on one, the
+  // worklet probes the other's strength for the S-meter peek.
+
+  let dwSlotB = null;       // { f, bandIdx, mode, bw } or null = not stored
+  let dwSlotA_cache = null;
+  let dwActive = 'A';
+
+  function dwCurrentSlot() {
+    return { f: S.dial, bandIdx: S.bandIdx, mode: S.mode, bw: S.bw };
+  }
+
+  function dwApplySlot(slot) {
+    if (!slot) return;
+    S.bandIdx = slot.bandIdx;
+    S.mode = slot.mode;
+    S.bw = slot.bw;
+    S.dial = slot.f;
+    S.fc = slot.f;
+    syncAll();
+    tuneDongle();
+    refreshChips();
+    syncBwSlider();
+    renderReadout();
+    drawKnob();
+    needDraw = true;
+  }
+
+  function dwLabel(slot) {
+    return slot ? formatMHz(slot.f) + ' ' + slot.mode : 'B — empty';
+  }
+
+  function updateDWUI() {
+    const on = !!dwSlotB;
+    elDwPanel.classList.toggle('hidden', !on);
+    if (!on) return;
+    const aSlot = dwActive === 'A' ? dwCurrentSlot() : dwSlotA_cache;
+    elDwA.textContent = 'A ' + dwLabel(aSlot || dwCurrentSlot());
+    elDwB.textContent = 'B ' + dwLabel(dwSlotB);
+    elDwA.classList.toggle('active', dwActive === 'A');
+    elDwB.classList.toggle('active', dwActive === 'B');
+    const other = dwActive === 'A' ? dwSlotB : (dwSlotA_cache || dwCurrentSlot());
+    elDwMeta.textContent = 'peak on ' + formatMHz(other.f);
+  }
+
+  function dwPushProbe() {
+    if (!dwSlotB) {
+      post({ type: 'dw', on: false });
+      return;
+    }
+    const other = dwActive === 'A' ? dwSlotB : (dwSlotA_cache || dwCurrentSlot());
+    post({ type: 'dw', on: true, f: other.f });
+  }
+
+  // store the currently tuned station as the second slot
+  function dwStoreB() {
+    if (dwSlotB) { dwClearB(); return; }
+    dwActive = 'A';
+    dwSlotA_cache = null;
+    dwSlotB = dwCurrentSlot();
+    dwPushProbe();
+    updateDWUI();
+  }
+
+  function dwClearB() {
+    dwSlotB = null;
+    dwSlotA_cache = null;
+    dwActive = 'A';
+    post({ type: 'dw', on: false });
+    updateDWUI();
+  }
+
+  // swap between A and B with one tap
+  function dwSwap(to) {
+    if (!dwSlotB) return;
+    if (to === dwActive) return;
+    const cur = dwCurrentSlot();
+    if (dwActive === 'A') {
+      dwSlotA_cache = cur;
+      dwActive = 'B';
+      dwApplySlot(dwSlotB);
+    } else {
+      dwSlotB = cur;
+      dwActive = 'A';
+      dwApplySlot(dwSlotA_cache || cur);
+    }
+    dwPushProbe();
+    updateDWUI();
+  }
+
+  elDwA.addEventListener('click', () => dwSwap('A'));
+  elDwB.addEventListener('click', () => dwSwap('B'));
+  elDwClear.addEventListener('click', dwClearB);
+  elDwBtn.addEventListener('click', () => {
+    if (dwSlotB) dwClearB(); else dwStoreB();
+  });
+
+  // while dual watch is on, keep the probe pointed at the other slot and
+  // refresh the strip's labels whenever the dial is tuned by hand
+  function dwTouched() {
+    if (!dwSlotB) return;
+    dwPushProbe();
+    updateDWUI();
+  }
+
+  // strength peek for the frequency not currently tuned
+  function dwShowStrength(s) {
+    const frac = s <= 9 ? Math.max(0, s) / 9 * 0.6 : Math.min(1, 0.6 + ((s - 9) / 18) * 0.4);
+    elDwMeter.style.width = (frac * 100).toFixed(1) + '%';
+    let txt;
+    if (s < 0.5) txt = 'S 0';
+    else if (s < 9.5) txt = 'S ' + Math.max(1, Math.round(s));
+    else txt = 'S9+' + Math.max(0, Math.round((s - 9) * 6));
+    elDwS.textContent = txt;
   }
 
   // ------------------------------------------------------------------ canvases
@@ -1174,6 +1302,10 @@
     if (m.type === 'audio') {
       latestAudio = m.spec;
       needDraw = true;
+      return;
+    }
+    if (m.type === 'dws') {
+      dwShowStrength(m.s);
       return;
     }
     if (m.type !== 'frame') return;
