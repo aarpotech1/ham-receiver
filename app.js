@@ -160,6 +160,10 @@
   const elClipsBtn = $('clipsBtn');
   const elClipList = $('clipList');
   const elClipsModal = $('clipsModal');
+  const elScanBtn = $('scanBtn');
+  const elScanDir = $('scanDir');
+  const elScanThr = $('scanThr');
+  const elScanThrVal = $('scanThrVal');
 
   const panCtx = elPan.getContext('2d');
   const audioCtx = elAudio.getContext('2d');
@@ -754,6 +758,7 @@
     }
     latestSpec = m.spec;
     meterS = m.s;
+    if (scanning) scanMeter(m.s);
     updateMeter(m.s);
     needDraw = true;
   }
@@ -1057,6 +1062,91 @@
     S.bw = Number(elBw.value);
     post({ type: 'bw', bw: S.bw });
     renderReadout();
+  });
+
+  // ---- scan ----
+
+  const SCAN_STEP = 5000;        // Hz per step
+  const SCAN_DWELL = 220;        // ms before stepping on
+  const SCAN_HOLD = 700;         // ms a signal must stay above threshold
+
+  let scanning = false;
+  let scanDir = 1;
+  let scanThr = 8;
+  let scanGoodSince = 0;
+  let scanNextStep = 0;
+  let scanTimer = 0;
+
+  function updateScanUI() {
+    elScanBtn.classList.toggle('on', scanning);
+    elScanBtn.textContent = scanning ? '■ SCAN' : 'SCAN';
+    elScanDir.textContent = scanDir > 0 ? '↑ UP' : '↓ DN';
+    elScanThrVal.textContent = 'S' + scanThr;
+  }
+
+  function startScan() {
+    if (scanning) return;
+    scanning = true;
+    scanGoodSince = 0;
+    scanNextStep = 0;
+    clearInterval(scanTimer);
+    scanTimer = setInterval(scanTick, 60);
+    updateScanUI();
+  }
+
+  function stopScan() {
+    if (!scanning) return;
+    scanning = false;
+    if (scanTimer) {
+      clearInterval(scanTimer);
+      scanTimer = 0;
+    }
+    scanGoodSince = 0;
+    updateScanUI();
+  }
+
+  // Called on each S-meter frame while scanning.
+  function scanMeter(s) {
+    const now = Date.now();
+    if (s >= scanThr) {
+      if (!scanGoodSince) scanGoodSince = now;
+      else if (now - scanGoodSince >= SCAN_HOLD) {
+        // the signal has stayed up long enough: park here
+        stopScan();
+      }
+    } else {
+      scanGoodSince = 0;
+    }
+  }
+
+  function scanTick() {
+    if (!scanning) return;
+    if (!S.powered) {
+      stopScan();
+      return;
+    }
+    const now = Date.now();
+    if (now < scanNextStep) return;
+    const b = BANDS[S.bandIdx];
+    let next = S.dial + scanDir * SCAN_STEP;
+    if (next > b.hi) next = b.lo;
+    else if (next < b.lo) next = b.hi;
+    setDial(next);
+    scanGoodSince = 0;
+    scanNextStep = now + SCAN_DWELL;
+  }
+
+  elScanBtn.addEventListener('click', () => {
+    if (scanning) stopScan();
+    else startScan();
+  });
+  elScanDir.addEventListener('click', () => {
+    scanDir = -scanDir;
+    updateScanUI();
+  });
+  elScanThr.addEventListener('input', () => {
+    scanThr = Number(elScanThr.value);
+    updateScanUI();
   });
 
   // ---- audio processing: noise reduction and notch ----
@@ -1432,6 +1522,7 @@
   refreshSourceUI();
   loadMemories();
   updateProcUI();
+  updateScanUI();
 
   buildChips();
   syncBwSlider();

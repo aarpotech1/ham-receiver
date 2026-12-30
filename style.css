@@ -318,6 +318,46 @@ header {
   text-overflow: ellipsis;
 }
 
+/* ---------- scan row ---------- */
+
+.scan-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+}
+.scan-row .chip {
+  padding: 6px 12px;
+}
+.scan-row .chip.on {
+  color: #0a1016;
+  background: #4fd07a;
+  border-color: #4fd07a;
+  font-weight: 600;
+}
+.scan-th {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  color: var(--dim);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.scan-th input {
+  flex: 1 1 auto;
+  min-width: 40px;
+}
+.scan-th span {
+  flex: 0 0 auto;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+  min-width: 30px;
+  text-align: right;
+}
+
 /* ---------- processing row ---------- */
 
 .proc-row {
